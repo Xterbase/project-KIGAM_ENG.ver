@@ -63,6 +63,11 @@ LumiGuide_함수흐름도.svg
 # Never commit measurement data, wherever it is (public repository)
 *.bin
 *.BIN
+*.binx
+*.BINX
 *.rda
 *.rdata
 *.RData
+
+# Local demo launcher and its instructions
+local_test*

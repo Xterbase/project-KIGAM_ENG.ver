@@ -12,7 +12,7 @@ define('ROOT', dirname(__DIR__));
 define('SAMPLES', ROOT . '/outputs/samples');
 define('RSCRIPT', getenv('RSCRIPT') ?: 'Rscript');
 
-const ALLOWED_EXT = ['bin', 'rda', 'rdata'];
+const ALLOWED_EXT = ['bin', 'binx', 'rda', 'rdata'];
 const LIST_SAMPLES = 10;   // how many samples the recent-uploads list shows
 
 // Sample ids and upload times are in Korean time. Some servers set UTC in php.ini, so it is fixed here.

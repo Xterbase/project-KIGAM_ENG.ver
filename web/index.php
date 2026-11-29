@@ -1,6 +1,6 @@
 <?php
 // web/index.php — upload + sample list.
-// BIN/RDA upload → saved to outputs/samples/{id}/raw/ → R (run.R inspect) → redirect to dashboard.php.
+// BIN/BINX/RDA upload → saved to outputs/samples/{id}/raw/ → R (run.R inspect) → redirect to dashboard.php.
 //
 // Run locally: php -S localhost:8000 -t web -d upload_max_filesize=200M -d post_max_size=200M
 // Server: point the DocumentRoot at web/ only. Raise php.ini's upload_max_filesize / post_max_size and
@@ -69,7 +69,7 @@ $samples = list_samples();
 <div class="page">
   <p class="axis">00 · Upload</p>
   <h1>Luminous</h1>
-  <p class="lead">Upload a luminescence measurement file (BIN/RDA) to see signal curves, SAR, the De distribution, and the age model on one screen.</p>
+  <p class="lead">Upload a luminescence measurement file (BIN/BINX/RDA) to see signal curves, SAR, the De distribution, and the age model on one screen.</p>
 
   <?php if ($error): ?>
     <div class="card error"><?= h($error) ?></div>
@@ -78,8 +78,8 @@ $samples = list_samples();
   <!-- Drop zone (assets/drop.js): uploads as soon as a file is chosen, then opens the dashboard -->
   <form method="post" enctype="multipart/form-data" id="upForm">
     <label class="drop" id="drop">
-      <input type="file" name="bin" accept=".bin,.BIN,.rda,.rdata,.RData" hidden>
-      <b>Drop a BIN / RDA file here</b>
+      <input type="file" name="bin" accept=".bin,.BIN,.binx,.BINX,.rda,.rdata,.RData" hidden>
+      <b>Drop a BIN / BINX / RDA file here</b>
       <span class="note">or click to choose · max <?= h(ini_get('upload_max_filesize')) ?> · after upload the file layout is read and the dashboard opens (a few seconds)</span>
     </label>
   </form>

@@ -61,8 +61,8 @@ if ($meta === null || $inspect === null) {
       <!-- index.php handles the upload (save → inspect → redirect to the new dashboard). -->
       <form method="post" action="./" enctype="multipart/form-data" id="upForm" hidden>
         <label class="drop" id="drop">
-          <input type="file" name="bin" accept=".bin,.BIN,.rda,.rdata,.RData" hidden>
-          <b>Drop a BIN / RDA file here</b><span class="note">or click to choose · after upload the file layout is read and the new dashboard opens (a few seconds)</span>
+          <input type="file" name="bin" accept=".bin,.BIN,.binx,.BINX,.rda,.rdata,.RData" hidden>
+          <b>Drop a BIN / BINX / RDA file here</b><span class="note">or click to choose · after upload the file layout is read and the new dashboard opens (a few seconds)</span>
         </label>
       </form>
 

@@ -121,7 +121,7 @@ load_bin_data <- function(path) {
   # ------------------------------------------------------------
   # 4. Validate the extension
   # ------------------------------------------------------------
-  supported_ext <- c("bin", "rda", "rdata")
+  supported_ext <- c("bin", "binx", "rda", "rdata")
 
   if (!(ext %in% supported_ext)) {
     stop(
@@ -145,7 +145,7 @@ load_bin_data <- function(path) {
   # ------------------------------------------------------------
   # 5. Load a BIN file
   # ------------------------------------------------------------
-  if (ext == "bin") {
+  if (ext %in% c("bin", "binx")) {  # read_BIN2R also reads BINX
     bin_data <- read_BIN2R(
       file = normalized_path,
       verbose = FALSE
