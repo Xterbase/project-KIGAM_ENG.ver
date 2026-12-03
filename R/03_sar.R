@@ -53,17 +53,403 @@
 }
 
 
+# ------------------------------------------------------------
+# SAR options (right-hand panel of Analyst's SAR screen + the Curve Fitting menu)
+# ------------------------------------------------------------
+# Every value changed on screen changes De and the Accept/Reject verdicts, so it is kept on the results (options).
+# The defaults are Luminescence's, so results match those from before these options existed
+# (EXP fit, each criterion 10%, De error = Monte Carlo with 100 repeats).
+#
+# Sources (Analyst manual 6.2 + Duller 2007, Ancient TL 25(1):15-24):
+#   fit_method            Curve Fitting menu. Luminescence fit.method (LIN, QDR, EXP, EXP+LIN, EXP+EXP).
+#   fit_weighting         "luminescence": Luminescence fit_DoseResponseCurve as is (weights 1/σ normalised to sum 1).
+#                         "analyst": fitted here by least squares with weights 1/σ^2 (chi-square minimisation). This
+#                         reproduced the Analyst screenshot (bin.BIN disc 1 grain 70, Linear): a, b, De 2361.44, Reduced chi^2 46.44
+#                         (the Luminescence weighting gives De 2575). The equations have Luminescence's shape; parameter
+#                         standard errors are not scaled by the residuals (covariance = (J'WJ)^-1). Monte Carlo errors are recomputed with this fit too.
+#   force_origin          Force growth curve through origin -> fit.force_through_origin
+#   include_repeated      Use recycled points for fitting   -> fit.includingRepeatedRegPoints
+#   use_prev_bg           Use prev. BG for test dose. Not in Luminescence 1.2.1, so handled here:
+#                         the background channels of each Tx curve are replaced by those of the preceding Lx curve
+#                         (= Tx background computed from the Lx background; the error formula stays Galbraith 2002).
+#   measurement_error     Measurement error (%). Duller 2007 adds the instrument error to the L and T measurements
+#                         separately, in quadrature -> relative Lx/Tx error^2 = counting error^2 + 2*(ME)^2.
+#                         Luminescence's sig0 is added once to the ratio, so sig0 = sqrt(2) * ME.
+#                         (Checked against the Natural row of the Analyst screenshot: 3.508 ± 0.126 with ME 2.5%.)
+#   de_error              "mc": Monte Carlo (Luminescence De.Error, n_mc repeats = Analyst's Monte Carlo repeats).
+#                         "interpolate": Analyst's default (Monte Carlo off). Ln/Tn ± its error is projected onto the
+#                         fitted curve, and half the resulting De range is the error (Duller 2007).
+#   fit_error             Incorporate error on curve fitting. With interpolate, adds the average deviation
+#                         (Duller 2007 Eqn 7: sqrt(mean((predicted-measured)^2))) to the Ln/Tn error in quadrature.
+#   Acceptance criteria   On = a value (%), off = NA (not judged). Judged by Luminescence's rejection.criteria.
+#     consider_uncertainties  Use errors when applying criteria
+#     recycling_ratio, testdose_error, palaeodose_error, recuperation_rate (%)
+#     recuperation_reference  "natural" = % of N, "largest" = % of the largest R (largest regeneration dose point)
+#     exceed_max_regpoint     Reject when De exceeds the largest regeneration dose (a Luminescence criterion; not in Analyst)
+#     tn_3sigma               Tn signal more than 3 sigma above BG. Not in Luminescence, so judged here:
+#                             net test-dose signal after the natural, Tn > 3 * sqrt(Tn background)
+#                             (background = background counts scaled to the signal channel count; Poisson SD assumed).
+.SAR_OPTION_DEFAULTS <- list(
+  fit_method = "EXP",
+  fit_weighting = "luminescence",
+  force_origin = FALSE,
+  include_repeated = TRUE,
+  use_prev_bg = FALSE,
+  measurement_error = 0,
+  de_error = "mc",
+  n_mc = 100L,
+  fit_error = TRUE,
+  consider_uncertainties = FALSE,
+  recycling_ratio = 10,
+  testdose_error = 10,
+  palaeodose_error = 10,
+  recuperation_rate = 10,
+  recuperation_reference = "natural",
+  exceed_max_regpoint = TRUE,
+  tn_3sigma = FALSE
+)
+
+.FIT_METHODS <- c("LIN", "QDR", "EXP", "EXP+LIN", "EXP+EXP")
+.CRITERIA_KEYS <- c("recycling_ratio", "testdose_error", "palaeodose_error", "recuperation_rate")
+
+# Validates options from the screen (JSON) and merges them with the defaults. A null/NA criterion value turns it off.
+.sar_options <- function(options = NULL) {
+  opt <- .SAR_OPTION_DEFAULTS
+
+  if (is.null(options) || length(options) == 0) {
+    return(opt)
+  }
+
+  if (!is.list(options) || is.null(names(options))) {
+    stop("SAR options must be a named list.")
+  }
+
+  unknown <- setdiff(names(options), names(opt))
+  if (length(unknown) > 0) {
+    stop("Unknown SAR option: ", paste(unknown, collapse = ", "))
+  }
+
+  flag <- function(key, v) {
+    if (!(is.logical(v) && length(v) == 1 && !is.na(v))) stop("SAR option ", key, " must be true/false.")
+    v
+  }
+  num <- function(key, v, lo, hi) {
+    v <- suppressWarnings(as.numeric(v))
+    if (length(v) != 1 || is.na(v) || v < lo || v > hi) stop("SAR option ", key, " must be a number between ", lo, " and ", hi, ".")
+    v
+  }
+  pick <- function(key, v, choices) {
+    if (!(is.character(v) && length(v) == 1 && v %in% choices)) {
+      stop("SAR option ", key, " must be one of: ", paste(choices, collapse = ", "))
+    }
+    v
+  }
+
+  for (key in names(options)) {
+    v <- options[[key]]
+
+    opt[key] <- list(switch(key,
+      fit_method = pick(key, v, .FIT_METHODS),
+      de_error = pick(key, v, c("mc", "interpolate")),
+      fit_weighting = pick(key, v, c("luminescence", "analyst")),
+      recuperation_reference = pick(key, v, c("natural", "largest")),
+      measurement_error = num(key, v, 0, 50),
+      n_mc = as.integer(num(key, v, 10, 10000)),
+      force_origin = , include_repeated = , use_prev_bg = , fit_error = ,
+      consider_uncertainties = , exceed_max_regpoint = , tn_3sigma = flag(key, v),
+      # Criterion value: null/NA = off
+      if (is.null(v) || length(v) == 0 || (length(v) == 1 && is.na(v))) NA_real_ else num(key, v, 0, 1000)
+    ))
+  }
+
+  opt
+}
+
+
+# Use prev. BG for test dose: replace the background channels of each Tx curve with those of the preceding Lx curve.
+# Picks the CW curves the way analyse_SAR.CWOSL() does (the most common of OSL/IRSL/POSL)
+# and pairs them in order as Lx, Tx.
+.apply_prev_bg <- function(obj, bg_channels) {
+  types <- vapply(obj@records, function(r) sub(" .*", "", r@recordType), character(1))
+  cw <- types[types %in% c("OSL", "IRSL", "POSL")]
+
+  if (length(cw) == 0) {
+    return(obj)
+  }
+
+  idx <- which(types == names(which.max(table(cw))))
+  lx <- idx[seq(1, length(idx), by = 2)]
+  tx <- idx[seq(2, length(idx), by = 2)]
+
+  for (k in seq_along(tx)) {
+    L <- obj@records[[lx[k]]]@data
+    T <- obj@records[[tx[k]]]@data
+
+    if (nrow(L) != nrow(T) || max(bg_channels) > nrow(T)) {
+      stop("Use prev. BG: the Lx and Tx curves have different channel counts, so the background cannot be carried over.")
+    }
+
+    T[bg_channels, 2] <- L[bg_channels, 2]
+    obj@records[[tx[k]]]@data <- T
+  }
+
+  obj
+}
+
+
+# Fit detail: parameters ± standard errors, average deviation (Duller 2007 Eqn 7), reduced chi^2, prediction function.
+# analyse_SAR.CWOSL() does not return the fit object, so fit_DoseResponseCurve() is called again with the same table and
+# arguments (parameters do not depend on the Monte Carlo; the caller checks that De matches too).
+.fit_detail <- function(tab, opt) {
+  s <- data.frame(
+    Dose = tab$Dose, LxTx = tab$LxTx, LxTx.Error = tab$LxTx.Error,
+    TnTx = tab$Net_TnTx, Test_Dose = tab$Test_Dose
+  )
+
+  gc <- try(suppressWarnings(fit_DoseResponseCurve(
+    s,
+    fit.method = opt$fit_method,
+    fit.force_through_origin = opt$force_origin,
+    fit.includingRepeatedRegPoints = opt$include_repeated,
+    n.MC = 10L,
+    verbose = FALSE
+  )), silent = TRUE)
+
+  if (inherits(gc, "try-error") || is.null(gc)) {
+    return(NULL)
+  }
+
+  fit <- gc@data$Fit
+
+  if (!(inherits(fit, "nls") || inherits(fit, "lm"))) {
+    return(NULL)
+  }
+
+  predict_at <- function(x) as.numeric(stats::predict(fit, newdata = data.frame(x = x)))
+
+  # Points used in the fit: regeneration points without the Natural (first row). Without repeated points, the second and later points at the same dose are dropped.
+  reg <- tab[-1, , drop = FALSE]
+  used <- if (opt$include_repeated) rep(TRUE, nrow(reg)) else !duplicated(reg$Dose)
+  pred <- predict_at(reg$Dose)
+  resid <- reg$LxTx - pred
+
+  co <- summary(fit)$coefficients
+  # Rename lm (LIN, QDR) coefficients ((Intercept), x, I(x^2)) to the symbols of the on-screen equation (a, b, c).
+  if (inherits(fit, "lm")) {
+    rownames(co) <- c(if ("(Intercept)" %in% rownames(co)) "a", c("b", "c")[seq_len(nrow(co) - ("(Intercept)" %in% rownames(co)))])
+  }
+  n_used <- sum(used)
+  n_par <- nrow(co)
+
+  list(
+    fit = fit,
+    predict_at = predict_at,
+    de_fit = gc@data$De$De,
+    param = rownames(co),
+    estimate = as.numeric(co[, 1]),
+    std_error = as.numeric(co[, 2]),
+    used = c(FALSE, used),
+    fitted = c(NA_real_, pred),
+    avg_dev = sqrt(mean(resid[used]^2)),
+    reduced_chi2 = if (n_used > n_par) sum((resid[used] / reg$LxTx.Error[used])^2) / (n_used - n_par) else NA_real_
+  )
+}
+
+# Analyst-style fit: least squares with weights 1/σ^2. Same equation shapes as Luminescence (through the origin drops the constant).
+# Starts from the parameters Luminescence fitted to the same points (lum_fit), or from rough guesses.
+.ANALYST_MODELS <- list(
+  LIN = list(f = function(p, x) p[["a"]] + p[["b"]] * x, par = c("a", "b"), origin = "a", linear = TRUE),
+  QDR = list(f = function(p, x) p[["a"]] + p[["b"]] * x + p[["c"]] * x^2, par = c("a", "b", "c"), origin = "a", linear = TRUE),
+  EXP = list(f = function(p, x) p[["a"]] * (1 - exp(-(x + p[["c"]]) / p[["b"]])), par = c("a", "b", "c"), origin = "c", linear = FALSE),
+  `EXP+LIN` = list(f = function(p, x) p[["a"]] * (1 - exp(-(x + p[["c"]]) / p[["b"]]) + p[["g"]] * x),
+                   par = c("a", "b", "c", "g"), origin = "c", linear = FALSE),
+  `EXP+EXP` = list(f = function(p, x) p[["a1"]] * (1 - exp(-x / p[["b1"]])) + p[["a2"]] * (1 - exp(-x / p[["b2"]])),
+                   par = c("a1", "a2", "b1", "b2"), origin = character(0), linear = FALSE)
+)
+
+# One weighted least-squares fit: linear equations (LIN, QDR) solved exactly (lm.wfit), nonlinear ones by Levenberg-Marquardt
+# (minpack.lm; the Analyst manual also says L-M). Returns parameters and SE = sqrt(diag((J'WJ)^-1)) (not scaled by residuals).
+.wls_fit <- function(x, y, w, model, par, start) {
+  full <- function(p) { q <- as.list(p); for (k in setdiff(model$par, par)) q[[k]] <- 0; q }
+  f <- function(p) model$f(full(setNames(p, par)), x)
+
+  if (model$linear) {
+    X <- cbind(if ("a" %in% par) 1, if ("b" %in% par) x, if ("c" %in% par) x^2)
+    p <- setNames(stats::lm.wfit(X, y, w)$coefficients, par)
+  } else {
+    fit <- minpack.lm::nls.lm(par = start[par], fn = function(p) sqrt(w) * (y - f(p)),
+                              control = minpack.lm::nls.lm.control(maxiter = 1000))
+    p <- setNames(fit$par, par)
+  }
+
+  if (any(!is.finite(p))) stop("The fit did not converge.")
+
+  # Covariance from a numerical Jacobian (forward differences)
+  J <- vapply(seq_along(p), function(k) {
+    h <- 1e-6 * max(abs(p[k]), 1e-8)
+    q <- p; q[k] <- q[k] + h
+    (f(q) - f(p)) / h
+  }, numeric(length(x)))
+  J <- matrix(J, nrow = length(x))
+  cov <- try(solve(t(J) %*% (w * J)), silent = TRUE)
+
+  list(p = p, predict_at = function(xx) model$f(full(p), xx),
+       se = if (inherits(cov, "try-error")) rep(NA_real_, length(p)) else sqrt(pmax(diag(cov), 0)))
+}
+
+# Dose at which the curve reaches Ln/Tn (intersection). Scans upward from 0 and takes the first crossing (for curves that can
+# cross twice, like a quadratic, the one in the regeneration-dose range); else looks below 0. NA if none is found.
+.de_root <- function(predict_at, target, d_max) {
+  g <- function(x) predict_at(x) - target
+  bracket <- function(xs) {
+    v <- g(xs)
+    k <- which(is.finite(v[-1]) & is.finite(v[-length(v)]) & sign(v[-1]) != sign(v[-length(v)]))
+    if (length(k) == 0) NULL else xs[c(k[1], k[1] + 1)]
+  }
+  up <- seq(0, 10 * d_max, length.out = 2001)
+  br <- bracket(up)
+  if (is.null(br)) {
+    down <- rev(seq(-d_max, 0, length.out = 401))
+    br <- bracket(down)
+    if (!is.null(br)) br <- sort(br)
+  }
+  if (is.null(br)) return(NA_real_)
+  if (g(br[1]) == 0) return(br[1])
+  r <- try(stats::uniroot(g, lower = br[1], upper = br[2], tol = 1e-10)$root, silent = TRUE)
+  if (inherits(r, "try-error")) NA_real_ else r
+}
+
+# tab = LnLxTnTx table, lum_fit = Luminescence's fit to the same points (for start values; NULL if none)
+.analyst_fit <- function(tab, opt, lum_fit = NULL) {
+  model <- .ANALYST_MODELS[[opt$fit_method]]
+  par <- if (opt$force_origin) setdiff(model$par, model$origin) else model$par
+
+  reg <- tab[-1, , drop = FALSE]
+  used <- if (opt$include_repeated) rep(TRUE, nrow(reg)) else !duplicated(reg$Dose)
+  x <- reg$Dose[used]; y <- reg$LxTx[used]; sd <- reg$LxTx.Error[used]
+
+  if (length(x) <= length(par)) stop("Fewer points to fit than parameters.")
+  if (any(!(sd > 0))) stop("A point has zero Lx/Tx error, so a 1/σ² weighted fit is not possible.")
+  w <- 1 / sd^2
+
+  # Start values: Luminescence's parameters, else rough guesses
+  start <- setNames(rep(NA_real_, length(model$par)), model$par)
+  if (!is.null(lum_fit)) {
+    cf <- try(stats::coef(lum_fit), silent = TRUE)
+    if (!inherits(cf, "try-error")) for (k in intersect(names(cf), model$par)) start[[k]] <- cf[[k]]
+  }
+  guess <- c(a = max(y), b = max(x) / 2, c = 0, g = 0, a1 = max(y) / 2, a2 = max(y) / 2, b1 = max(x) / 4, b2 = max(x) * 2)
+  miss <- is.na(start) | !is.finite(start)
+  start[miss] <- guess[names(start)[miss]]
+
+  best <- .wls_fit(x, y, w, model, par, start)
+
+  rn <- tab$LxTx[1]
+  d_max <- max(tab$Dose, na.rm = TRUE)
+  de <- .de_root(best$predict_at, rn, d_max)
+
+  resid <- y - best$predict_at(x)
+  n_par <- length(par)
+
+  # Monte Carlo (Duller 2007): draw Ln/Tn and the regeneration points from normal distributions of their errors, refit; SD of De.
+  # De itself comes from the best fit to the original data (Analyst manual 6.2.2.2).
+  de_mc <- NA_real_
+  if (opt$de_error == "mc" && !is.na(de)) {
+    sims <- vapply(seq_len(opt$n_mc), function(i) {
+      yy <- stats::rnorm(length(y), y, sd)
+      rr <- stats::rnorm(1, rn, tab$LxTx.Error[1])
+      fit <- try(.wls_fit(x, yy, w, model, par, best$p), silent = TRUE)
+      if (inherits(fit, "try-error")) NA_real_ else .de_root(fit$predict_at, rr, d_max)
+    }, numeric(1))
+    de_mc <- stats::sd(sims, na.rm = TRUE)
+  }
+
+  list(
+    predict_at = best$predict_at,
+    de = de,
+    de_error_mc = de_mc,
+    param = par,
+    estimate = as.numeric(best$p),
+    std_error = as.numeric(best$se),
+    used = c(FALSE, used),
+    fitted = c(NA_real_, best$predict_at(reg$Dose)),
+    avg_dev = sqrt(mean(resid^2)),
+    reduced_chi2 = if (length(x) > n_par) sum((resid / sd)^2) / (length(x) - n_par) else NA_real_
+  )
+}
+
+# Analyst's default De error (Monte Carlo off): project Ln/Tn ± S onto the fitted curve to get the De range.
+# S = Ln/Tn error (with fit_error, combined in quadrature with the average deviation). NA if the curve saturates.
+.interpolate_de_error <- function(detail, tab, opt) {
+  rn <- tab$LxTx[1]
+  s <- tab$LxTx.Error[1]
+
+  if (opt$fit_error) {
+    s <- sqrt(s^2 + detail$avg_dev^2)
+  }
+
+  d_max <- max(tab$Dose, na.rm = TRUE)
+  lo <- .de_root(detail$predict_at, rn - s, d_max)
+  hi <- .de_root(detail$predict_at, rn + s, d_max)
+
+  list(lower = lo, upper = hi, error = (hi - lo) / 2, s = s)
+}
+
+# Standard error of a ratio (same formula as .se.ratio inside Luminescence's analyse_SAR.CWOSL)
+.se_ratio <- function(num, num_err, den, den_err) {
+  num / den * sqrt((num_err / num)^2 + (den_err / den)^2)
+}
+
+
 # Runs SAR for one analysis unit (single-aliquot: POSITION, single-grain: POSITION+GRAIN)
 # and extracts only the needed values. found is the return value of .position_records().
-.run_sar_one <- function(found, signal_integral, background_integral) {
+# opt is the result of .sar_options(). detail = TRUE also builds the on-screen detail (Lx/Tx table, fit parameters).
+.run_sar_one <- function(found, signal_integral, background_integral, opt = .sar_options(),
+                         detail = FALSE) {
 
   # signal_integral/background_integral are c(start, end). analyse_SAR.CWOSL() takes "a vector
   # of the channels to integrate", so passing c(900, 1000) integrates only channels 900 and 1000.
   # Always pass the full start:end.
+  sig_ch <- seq(signal_integral[1], signal_integral[2])
+  bg_ch <- seq(background_integral[1], background_integral[2])
+
+  obj <- found$obj
+  if (opt$use_prev_bg) {
+    obj <- .apply_prev_bg(obj, bg_ch)
+  }
+
+  # % of largest R: the name of the largest regeneration dose point (R1, R2 ...) differs per unit, so build the table first to find it.
+  recup_ref <- "Natural"
+  if (opt$recuperation_reference == "largest") {
+    # If this pre-run consumed random numbers, the Monte Carlo errors below would depend on the option, so the RNG state is restored.
+    rng <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
+    t0 <- try(get_RLum(analyse_SAR.CWOSL(obj, sig_ch, bg_ch, onlyLxTxTable = TRUE,
+                                         plot = FALSE, verbose = FALSE), "LnLxTnTx.table"), silent = TRUE)
+    if (!inherits(t0, "try-error") && !is.null(t0)) {
+      reg <- t0[t0$Name != "Natural" & !t0$Repeated & t0$Dose > 0, , drop = FALSE]
+      if (nrow(reg) > 0) recup_ref <- reg$Name[which.max(reg$Dose)]
+    }
+    if (!is.null(rng)) assign(".Random.seed", rng, envir = globalenv())
+  }
+
   res <- analyse_SAR.CWOSL(
-    object = found$obj,
-    signal_integral = seq(signal_integral[1], signal_integral[2]),
-    background_integral = seq(background_integral[1], background_integral[2]),
+    object = obj,
+    signal_integral = sig_ch,
+    background_integral = bg_ch,
+    rejection.criteria = list(
+      recycling.ratio = opt$recycling_ratio,
+      recuperation.rate = opt$recuperation_rate,
+      palaeodose.error = opt$palaeodose_error,
+      testdose.error = opt$testdose_error,
+      exceed.max.regpoint = opt$exceed_max_regpoint,
+      consider.uncertainties = opt$consider_uncertainties,
+      recuperation_reference = recup_ref
+    ),
+    fit.method = opt$fit_method,
+    fit.force_through_origin = opt$force_origin,
+    fit.includingRepeatedRegPoints = opt$include_repeated,
+    n.MC = opt$n_mc,
+    sig0 = sqrt(2) * opt$measurement_error / 100,
     plot = FALSE,
     verbose = FALSE
   )
@@ -78,59 +464,143 @@
     stop("The SAR result contains no De value.")
   }
 
+  tab <- as.data.frame(get_RLum(res, "LnLxTnTx.table"))
+
   # Quality indicators arrive as Criteria/Value rows of the rejection.criteria table.
-  # The recycling ratio / recuperation the proposal asks for are looked up by name.
-  rc <- try(get_RLum(res, "rejection.criteria"), silent = TRUE)
-
-  pick_rc <- function(pattern) {
-    if (inherits(rc, "try-error") || is.null(rc) || nrow(rc) == 0) {
-      return(NA_real_)
-    }
-
-    hit <- grep(pattern, rc$Criteria, ignore.case = TRUE)
-
-    if (length(hit) == 0) {
-      return(NA_real_)
-    }
-
-    as.numeric(rc$Value[hit[1]])
+  rc <- try(as.data.frame(get_RLum(res, "rejection.criteria")), silent = TRUE)
+  if (inherits(rc, "try-error") || is.null(rc)) {
+    rc <- data.frame(Criteria = character(0), Value = numeric(0), Threshold = numeric(0), Status = character(0))
   }
+  rc <- rc[, c("Criteria", "Value", "Threshold", "Status")]
 
   get_one <- function(col) {
     if (col %in% colnames(data)) data[[col]][1] else NA
   }
 
-  # Passing only the 2 extracted indicators would lose the other criteria (testdose error, S/N, ...).
-  # A researcher needs every row to judge why a unit FAILED, so the whole table is passed on.
-  if (inherits(rc, "try-error") || is.null(rc) || nrow(rc) == 0) {
-    qc_criteria <- character(0)
-    qc_value <- numeric(0)
-    qc_threshold <- numeric(0)
-    qc_status <- character(0)
-  } else {
-    qc_criteria <- as.character(rc$Criteria)
-    qc_value <- suppressWarnings(as.numeric(rc$Value))
-    qc_threshold <- suppressWarnings(as.numeric(rc$Threshold))
-    qc_status <- as.character(rc$Status)
+  de <- as.numeric(get_one("De"))
+  de_error_mc <- as.numeric(get_one("De.Error"))
+  de_error <- de_error_mc
+  de_error_lower <- NA_real_
+  de_error_upper <- NA_real_
+
+  fd <- if (detail || opt$de_error == "interpolate" || opt$fit_weighting == "analyst") .fit_detail(tab, opt) else NULL
+
+  # Analyst-style 1/σ^2 fit: recompute De and its Monte Carlo error with this fit.
+  if (opt$fit_weighting == "analyst") {
+    af <- try(.analyst_fit(tab, opt, if (is.null(fd)) NULL else fd$fit), silent = TRUE)
+    if (inherits(af, "try-error")) {
+      warning("Analyst-style fit failed: ", trimws(attr(af, "condition")$message))
+      fd <- NULL
+      de <- de_error_mc <- de_error <- NA_real_
+    } else {
+      fd <- af
+      de <- af$de
+      de_error_mc <- de_error <- af$de_error_mc
+    }
+  }
+
+  # Analyst's default error (Monte Carlo off).
+  if (opt$de_error == "interpolate") {
+    if (is.null(fd) || is.na(de)) {
+      de_error <- NA_real_
+    } else {
+      ie <- .interpolate_de_error(fd, tab, opt)
+      de_error <- ie$error
+      de_error_lower <- ie$lower
+      de_error_upper <- ie$upper
+    }
+  }
+
+  # If De or its error was computed differently from Luminescence, re-judge the criteria that depend on De (Palaeodose error,
+  # De > max. dose point) by the same rule (analyse_SAR.CWOSL).
+  if (opt$fit_weighting == "analyst" || opt$de_error == "interpolate") {
+    k <- which(rc$Criteria == "Palaeodose error")
+    if (length(k) == 1) {
+      rc$Value[k] <- de_error / de
+      th <- rc$Threshold[k]
+      rc$Status[k] <- if (is.na(th)) "OK" else if (isTRUE(rc$Value[k] <= th)) "OK" else "FAILED"
+    }
+    k <- which(rc$Criteria == "De > max. dose point")
+    if (length(k) == 1) {
+      rc$Value[k] <- de - if (opt$consider_uncertainties) de_error else 0
+      th <- rc$Threshold[k]
+      rc$Status[k] <- if (is.na(th)) "OK" else if (isTRUE(de <= th)) "OK" else "FAILED"
+    }
+  }
+
+  # Tn signal more than 3 sigma above BG (test dose after the natural = first row of the table)
+  if (opt$tn_3sigma) {
+    tn_sigma <- tab$Net_TnTx[1] / sqrt(max(tab$TnTx.BG[1], 0))
+    rc <- rbind(rc, data.frame(
+      Criteria = "Tn > 3 sigma BG", Value = tn_sigma, Threshold = 3,
+      Status = if (isTRUE(tn_sigma >= 3)) "OK" else "FAILED"
+    ))
+  }
+
+  # Final verdict: rejected if any criterion row FAILED. Without a De, Luminescence's verdict (NA) stands.
+  rc_status <- as.character(get_one("RC.Status"))
+  if (is.na(de) && opt$fit_weighting == "analyst") {
+    rc_status <- "FAILED"   # no De (intersection) from the 1/σ² fit means it cannot be judged, so it is rejected
+  } else if (!is.na(rc_status)) {
+    rc_status <- if (any(rc$Status == "FAILED")) "FAILED" else "OK"
+  }
+
+  # Screen ④: recycling ratio and recuperation (value ± error). The values used for judging (rc table) are shifted by their
+  # errors when Use errors is on, so the original ratios before that shift are computed here for display.
+  recycling <- NULL
+  recuperation <- NULL
+  if (detail) {
+    rep_rows <- which(tab$Repeated)
+    if (length(rep_rows) > 0) {
+      prev_rows <- vapply(rep_rows, function(i) which(tab$Dose == tab$Dose[i] & !tab$Repeated)[1], integer(1))
+      recycling <- data.frame(
+        label = paste0(tab$Name[rep_rows], "/", tab$Name[prev_rows]),
+        ratio = tab$LxTx[rep_rows] / tab$LxTx[prev_rows],
+        error = .se_ratio(tab$LxTx[rep_rows], tab$LxTx.Error[rep_rows], tab$LxTx[prev_rows], tab$LxTx.Error[prev_rows])
+      )
+    }
+    r0 <- which(tab$Name == "R0")
+    ref <- which(tab$Name == recup_ref)
+    if (length(r0) > 0 && length(ref) == 1) {
+      recuperation <- data.frame(
+        label = paste0(tab$Name[r0], "/", if (recup_ref == "Natural") "N" else recup_ref),
+        percent = 100 * tab$LxTx[r0] / tab$LxTx[ref],
+        error = 100 * .se_ratio(tab$LxTx[r0], tab$LxTx.Error[r0], tab$LxTx[ref], tab$LxTx.Error[ref])
+      )
+    }
+  }
+
+  pick_rc <- function(pattern) {
+    hit <- grep(pattern, rc$Criteria, ignore.case = TRUE)
+    if (length(hit) == 0) NA_real_ else as.numeric(rc$Value[hit[1]])
   }
 
   list(
-    de = as.numeric(get_one("De")),
-    de_error = as.numeric(get_one("De.Error")),
-    rc_status = as.character(get_one("RC.Status")),
+    de = de,
+    de_error = de_error,
+    de_error_mc = de_error_mc,
+    de_error_lower = de_error_lower,
+    de_error_upper = de_error_upper,
+    rc_status = rc_status,
     fit = as.character(get_one("Fit")),
     n_n = as.numeric(get_one("n_N")),
     recycling_ratio = pick_rc("Recycling ratio"),
     recuperation = pick_rc("Recuperation"),
-    qc_criteria = qc_criteria,
-    qc_value = qc_value,
-    qc_threshold = qc_threshold,
-    qc_status = qc_status,
+    recuperation_reference = recup_ref,
+    # Passing only two extracted metrics would drop the other criteria (testdose error, S/N, ...).
+    # A researcher needs every row to judge why a unit FAILED, so the whole table is passed on.
+    qc_criteria = as.character(rc$Criteria),
+    qc_value = suppressWarnings(as.numeric(rc$Value)),
+    qc_threshold = suppressWarnings(as.numeric(rc$Threshold)),
+    qc_status = as.character(rc$Status),
+    table = tab,
+    fit_detail = fd,
+    recycling = recycling,
+    recuperation_detail = recuperation,
 
     res = res
   )
 }
-
 
 
 # Validates and converts the integral strings against the file's channel count (max NPOINTS).
@@ -205,8 +675,9 @@
 # seed, so a verdict is reproducible regardless of which other units were selected; it is stamped on the result.
 run_sar_analysis <- function(path, positions, signal_integral, background_integral,
                              mode = "single_aliquot",
-                             progress_file = NULL, seed = 1L) {
+                             progress_file = NULL, seed = 1L, options = NULL) {
   loaded <- load_bin_data(path)
+  opt <- .sar_options(options)
 
   mode <- match.arg(mode, c("single_aliquot", "single_grain"))
 
@@ -252,6 +723,7 @@ run_sar_analysis <- function(path, positions, signal_integral, background_integr
   ok_grain <- integer(0)
   ok_de <- numeric(0)
   ok_de_error <- numeric(0)
+  ok_de_error_mc <- numeric(0)
   ok_rc_status <- character(0)
   ok_fit <- character(0)
   ok_n_n <- numeric(0)
@@ -286,7 +758,7 @@ run_sar_analysis <- function(path, positions, signal_integral, background_integr
       withCallingHandlers(
         .run_sar_one(
           .position_records(bin_data, pos, if (is.na(grain)) NULL else grain),
-          sig, bg
+          sig, bg, opt
         ),
         warning = function(w) {
           unit_warnings <<- c(unit_warnings, conditionMessage(w))
@@ -313,6 +785,7 @@ run_sar_analysis <- function(path, positions, signal_integral, background_integr
     ok_grain <- c(ok_grain, grain)
     ok_de <- c(ok_de, one$de)
     ok_de_error <- c(ok_de_error, one$de_error)
+    ok_de_error_mc <- c(ok_de_error_mc, one$de_error_mc)
     ok_rc_status <- c(ok_rc_status, one$rc_status)
     ok_fit <- c(ok_fit, one$fit)
     ok_n_n <- c(ok_n_n, one$n_n)
@@ -350,6 +823,7 @@ run_sar_analysis <- function(path, positions, signal_integral, background_integr
   list(
     mode = mode,
     seed = as.integer(seed),
+    options = opt,
     signal_integral = as.integer(sig),
     background_integral = as.integer(bg),
 
@@ -361,6 +835,7 @@ run_sar_analysis <- function(path, positions, signal_integral, background_integr
     grain = as.integer(ok_grain),
     de = as.numeric(ok_de),
     de_error = as.numeric(ok_de_error),
+    de_error_mc = as.numeric(ok_de_error_mc),
     rc_status = as.character(ok_rc_status),
     fit = as.character(ok_fit),
     n_n = as.numeric(ok_n_n),
@@ -386,19 +861,21 @@ run_sar_analysis <- function(path, positions, signal_integral, background_integr
 }
 
 
-# Returns the dose-response curve of one analysis unit as chart data (the browser draws it).
-# It uses the same data and the same seed as run_sar_analysis(), so De matches the table.
+# Returns one unit's dose-response curve and SAR detail (Analyst screen ③ Lx/Tx table, ④ fit result).
+# Computed with the same data, seed and options as run_sar_analysis(), so De matches the table.
 #
 # points: SAR measurement points. Natural (natural signal), R1.. (regeneration doses), Repeated=TRUE (recycling point),
 #         Dose-0 regeneration point (recuperation). The dose unit is the file's IRR_TIME as is (seconds for now).
-# curve : the fitted Formula evaluated on a grid. Luminescence rounds the Formula coefficients
-#         to 3 significant digits, so this is for display (~0.03% off at De, checked).
-#         The De value itself comes from the unrounded fit.
+#         signal/bg/test_signal/test_bg are the Analyst table's columns (background scaled to the signal channel count).
+#         used = point used in the curve fit, fitted = curve value at that dose.
+# curve : curve evaluated on a grid from the unrounded fit object (from Luminescence's Formula if there is no fit object).
+# fit   : parameters ± standard errors, average deviation (Duller 2007 Eqn 7), reduced chi^2.
 get_dose_response <- function(path, pos, signal_integral, background_integral,
                               grain = NULL, mode = "single_aliquot", seed = 1L,
-                              n_curve = 100L) {
+                              n_curve = 100L, options = NULL) {
   loaded <- load_bin_data(path)
   mode <- match.arg(mode, c("single_aliquot", "single_grain"))
+  opt <- .sar_options(options)
   integrals <- .parse_integrals(loaded, signal_integral, background_integral)
   bin_data <- .mode_bin_data(loaded, mode)
 
@@ -411,44 +888,73 @@ get_dose_response <- function(path, pos, signal_integral, background_integral,
   }
 
   set.seed(seed)
-  one <- .run_sar_one(.position_records(bin_data, pos, grain), integrals$sig, integrals$bg)
+  one <- .run_sar_one(.position_records(bin_data, pos, grain), integrals$sig, integrals$bg, opt, detail = TRUE)
 
-  tab <- get_RLum(one$res, "LnLxTnTx.table")
+  tab <- one$table
+  fd <- one$fit_detail
   formula <- one$res@data$Formula
 
   curve_x <- numeric(0)
   curve_y <- numeric(0)
 
-  if (is.expression(formula) && length(tab$Dose) > 0) {
+  if (length(tab$Dose) > 0) {
     x_max <- max(c(tab$Dose, one$de), na.rm = TRUE) * 1.1
     x <- seq(0, x_max, length.out = n_curve)
-    y <- try(eval(formula[[1]], list(x = x)), silent = TRUE)
+    y <- if (!is.null(fd)) {
+      try(fd$predict_at(x), silent = TRUE)
+    } else if (is.expression(formula)) {
+      try(eval(formula[[1]], list(x = x)), silent = TRUE)
+    } else {
+      NULL
+    }
 
-    if (!inherits(y, "try-error") && length(y) == length(x)) {
+    if (!is.null(y) && !inherits(y, "try-error") && length(y) == length(x)) {
       curve_x <- x
       curve_y <- as.numeric(y)
     }
   }
+
+  n_rows <- nrow(tab)
 
   list(
     position = as.integer(pos),
     grain = if (is.null(grain)) NA_integer_ else as.integer(grain),
     mode = mode,
     seed = as.integer(seed),
+    options = opt,
     signal_integral = as.integer(integrals$sig),
     background_integral = as.integer(integrals$bg),
     de = one$de,
     de_error = one$de_error,
+    de_error_mc = one$de_error_mc,
+    de_error_lower = one$de_error_lower,
+    de_error_upper = one$de_error_upper,
     rc_status = one$rc_status,
     fit = one$fit,
     formula = if (is.expression(formula)) paste(deparse(formula[[1]]), collapse = "") else NA_character_,
     points = data.frame(
       name = as.character(tab$Name),
       dose = as.numeric(tab$Dose),
+      signal = as.numeric(tab$LnLx),
+      bg = as.numeric(tab$LnLx.BG),
+      test_signal = as.numeric(tab$TnTx),
+      test_bg = as.numeric(tab$TnTx.BG),
       lxtx = as.numeric(tab$LxTx),
       lxtx_error = as.numeric(tab$LxTx.Error),
-      repeated = as.logical(tab$Repeated)
+      repeated = as.logical(tab$Repeated),
+      used = if (is.null(fd)) rep(NA, n_rows) else fd$used,
+      fitted = if (is.null(fd)) rep(NA_real_, n_rows) else fd$fitted
     ),
+    fit_detail = if (is.null(fd)) NULL else list(
+      params = data.frame(name = fd$param, estimate = fd$estimate, std_error = fd$std_error),
+      avg_dev = fd$avg_dev,
+      reduced_chi2 = fd$reduced_chi2
+    ),
+    recycling = one$recycling,
+    recuperation = one$recuperation_detail,
+    recuperation_reference = one$recuperation_reference,
+    qc = data.frame(criteria = one$qc_criteria, value = one$qc_value,
+                    threshold = one$qc_threshold, status = one$qc_status),
     curve_x = curve_x,
     curve_y = curve_y
   )

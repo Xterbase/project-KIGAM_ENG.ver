@@ -196,7 +196,7 @@ Streamlit UI no longer run (they call removed R functions).
 R/Analysis.R                     entry point: library() + sources the stage files  ← the focus now
 R/01_load.R                      ① path → Risoe.BINfileData; file cache
 R/02_signal.R                    ② POSITION → RLum.Analysis records, curve plots
-R/03_sar.R                       ③ RLum.Analysis + integrals → De table + QC
+R/03_sar.R                       ③ RLum.Analysis + integrals + SAR options (fit, criteria, error; Analyst-style) → De table + QC + Lx/Tx/fit detail
 R/04_distribution.R              ④ De table → OD, skewness, FMM BIC, radial/abanico
 R/05_models.R                    ⑤ De table → rule recommendation → CAM/MAM/FMM dose (run_age_model)
                                  ⑥ dose rate & age: not written (dose rate pending)
