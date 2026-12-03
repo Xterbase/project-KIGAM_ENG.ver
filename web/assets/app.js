@@ -292,6 +292,7 @@ function renderContext() {
   const m = run ? run.meta : B.meta, box = $('context'); box.replaceChildren();
   [['Sample file', B.file], ['Measurement mode', MODE_LABEL[MODE]],
    ['Signal integral', run ? run.sig + ' (channels)' : '—'], ['Background integral', run ? run.bg + ' (channels)' : '—'],
+   ['Fit', run ? run.opt.fit_method : '—'], ['De error', run ? DE_ERR_LABEL[run.opt.de_error] : '—'],
    ['sigmab', run ? SIGMAB[run.mode] : '—'], ['Run time', run ? run.secs + ' s' : '—'], ['Unit', 'seconds (s) · no dose rate entered'],
    ['Analysis package', `Luminescence ${m.luminescence_version} · R ${m.r_version}`]]
     .forEach(([k, v]) => { const s = el('span', k + ' '); s.append(el('b', v)); box.append(s); });
@@ -388,10 +389,64 @@ const rangeVal = id => $(id + '1').value + ':' + $(id + '2').value;
 function drawSignal() { if (sigCurve) drawCurve('curvePlot', sigCurve.c, sigCurve.text, parseRange(rangeVal('sig')), parseRange(rangeVal('bg'))); }
 // If the integrals change while results are shown, say that the results below use the previous integrals.
 function markStale() {
-  const stale = !!run && (rangeVal('sig') !== run.sig || rangeVal('bg') !== run.bg);
-  $('staleNote').hidden = !stale;
-  if (stale) $('staleNote').textContent = `Integrals changed · results below use the previous integrals (signal ${run.sig}, background ${run.bg}) · press Calculate De again to update`;
+  const rangeStale = !!run && (rangeVal('sig') !== run.sig || rangeVal('bg') !== run.bg);
+  const optStale = !!run && JSON.stringify(readOpts()) !== JSON.stringify(run.opt);
+  $('staleNote').hidden = !(rangeStale || optStale);
+  if (rangeStale) $('staleNote').textContent = `Integrals changed · results below use the previous integrals (signal ${run.sig}, background ${run.bg}) · press Calculate De again to update`;
+  else if (optStale) $('staleNote').textContent = 'SAR settings (fit, criteria, error) changed · results below use the previous settings · press Calculate De again to update';
 }
+
+// ---- SAR settings (Analyst's Curve Fitting menu + Parameters · Error Calculations · Acceptance Criteria)
+// Passed to R as is (.SAR_OPTION_DEFAULTS in 03_sar.R). A criterion turned off is null (= NA in R, not judged).
+const OPT_DEFAULT = { fit_method: 'EXP', fit_weighting: 'luminescence', force_origin: false, include_repeated: true, use_prev_bg: false,
+  measurement_error: 0, de_error: 'mc', n_mc: 100, fit_error: true, consider_uncertainties: false,
+  recycling_ratio: 10, testdose_error: 10, palaeodose_error: 10, recuperation_rate: 10, recuperation_reference: 'natural',
+  exceed_max_regpoint: true, tn_3sigma: false };
+// criterion = [on checkbox, value input]
+const CRIT = { recycling_ratio: ['onRecycling', 'optRecycling'], testdose_error: ['onTestdose', 'optTestdose'],
+  palaeodose_error: ['onPalaeo', 'optPalaeo'], recuperation_rate: ['onRecup', 'optRecup'] };
+const FLAGS = { force_origin: 'optOrigin', include_repeated: 'optRepeated', use_prev_bg: 'optPrevBg', fit_error: 'optFitErr',
+  consider_uncertainties: 'optUseErr', tn_3sigma: 'optTn3', exceed_max_regpoint: 'optExceed' };
+const numOr = (id, d) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : d; };
+function readOpts() {
+  const o = { fit_method: $('optFit').value, fit_weighting: $('optWeight').value, measurement_error: numOr('optMeasErr', 0),
+    de_error: document.querySelector('input[name=optDeErr]:checked').value, n_mc: Math.round(numOr('optNmc', 100)),
+    recuperation_reference: $('optRecupRef').value };
+  Object.entries(FLAGS).forEach(([k, id]) => { o[k] = $(id).checked; });
+  Object.entries(CRIT).forEach(([k, [on, id]]) => { o[k] = $(on).checked ? numOr(id, OPT_DEFAULT[k]) : null; });
+  return o;
+}
+function writeOpts(o) {
+  $('optFit').value = o.fit_method; $('optWeight').value = o.fit_weighting; $('optMeasErr').value = o.measurement_error; $('optNmc').value = o.n_mc;
+  $('optRecupRef').value = o.recuperation_reference;
+  document.querySelectorAll('input[name=optDeErr]').forEach(r => { r.checked = r.value === o.de_error; });
+  Object.entries(FLAGS).forEach(([k, id]) => { $(id).checked = o[k]; });
+  Object.entries(CRIT).forEach(([k, [on, id]]) => { $(on).checked = o[k] != null; if (o[k] != null) $(id).value = o[k]; });
+  syncOpts();
+}
+// Dim the value of a criterion that is off, the repeat count without Monte Carlo, and the fit-error option with Monte Carlo
+function syncOpts() {
+  Object.values(CRIT).forEach(([on, id]) => { $(id).disabled = !$(on).checked; });
+  $('optRecupRef').disabled = !$('onRecup').checked;
+  const mc = document.querySelector('input[name=optDeErr]:checked').value === 'mc';
+  $('optNmc').disabled = !mc; $('optFitErr').disabled = mc;
+}
+const DE_ERR_LABEL = { mc: 'Monte Carlo', interpolate: 'Ln/Tn ± error interpolated' };
+const RECUP_LABEL = { natural: '% of N', largest: '% of largest R' };
+// The settings a result used, in one line (kept below the result)
+function optSummary(o) {
+  const crit = [['Recycling', o.recycling_ratio], ['Test dose error', o.testdose_error], ['Palaeodose error', o.palaeodose_error],
+    [`Recup. (${RECUP_LABEL[o.recuperation_reference]})`, o.recuperation_rate]]
+    .map(([k, v]) => `${k} ${v == null ? 'off' : v + '%'}`);
+  return [`Fit ${o.fit_method}` + (o.fit_weighting === 'analyst' ? '(1/σ²)' : '') + (o.force_origin ? ' (through origin)' : '') + (o.include_repeated ? '' : ' · repeated points excluded') + (o.use_prev_bg ? ' · Prev. BG' : ''),
+    `De error ${DE_ERR_LABEL[o.de_error]}` + (o.de_error === 'mc' ? ` ×${o.n_mc}` : (o.fit_error ? ' + fit error' : '')),
+    `Measurement error ${o.measurement_error}%`, ...crit,
+    o.consider_uncertainties ? 'Use errors on' : 'Use errors off', o.tn_3sigma ? 'Tn 3σ on' : 'Tn 3σ off',
+    o.exceed_max_regpoint ? 'De > max. regen. dose rejected' : 'De > max. regen. dose allowed'].join(' · ');
+}
+document.querySelectorAll('#sarset input, #sarset select').forEach(e => e.addEventListener('change', () => { syncOpts(); markStale(); }));
+$('optReset').onclick = () => { writeOpts(OPT_DEFAULT); markStale(); };
+syncOpts();
 selPos.onchange = fillGrains; selGrain.onchange = fillRecs; selRec.onchange = showSignal;
 ['sig1', 'sig2', 'bg1', 'bg2'].forEach((id, k, ids) => {
   const inp = $(id); inp.max = NCH; inp.oninput = () => { drawSignal(); markStale(); };
@@ -427,7 +482,7 @@ function refreshAge() {
 
 $('runForm').onsubmit = async e => {
   e.preventDefault();
-  const sig = rangeVal('sig'), bg = rangeVal('bg'), mode = MODE;
+  const sig = rangeVal('sig'), bg = rangeVal('bg'), mode = MODE, opt = readOpts();
   const bad = [parseRange(sig), parseRange(bg)].some(r => !r || r[0] < 1 || r[1] > NCH || r[0] > r[1]);
   if (bad) { $('runStatus').textContent = `Integrals must lie within 1–${NCH}, with start not greater than end.`; return; }
 
@@ -435,9 +490,9 @@ $('runForm').onsubmit = async e => {
   clearTimeout(ageTimer); ageToken++;   // drop model calculations still pending from verdict changes on the previous result
   const t0 = Date.now(), tick = setInterval(() => { $('runStatus').textContent = `Calculating De · ${Math.round((Date.now() - t0) / 1000)} s`; }, 500);
   try {
-    const s = await api('sar', { positions: arr(I.positions), signal_integral: sig, background_integral: bg, mode });
+    const s = await api('sar', { positions: arr(I.positions), signal_integral: sig, background_integral: bg, mode, options: opt });
     const dec = s.result.units.map(AUTO);
-    run = { mode, sig, bg, sar: s.result, dec, age: null, meta: s.meta };
+    run = { mode, sig, bg, opt, sar: s.result, dec, age: null, meta: s.meta };
     run.age = await ageModel();
     // Run time: from the button press until the SAR + age-model responses arrive (includes R start-up on the server; the time the user waited)
     run.secs = ((Date.now() - t0) / 1000).toFixed(1);
@@ -464,6 +519,7 @@ function renderRun() {
   md.hidden = run.mode !== 'single_grain';
   const f = arr(run.sar.failed);
   $('failedNote').textContent = f.length ? `${f.length} failed to analyse (not in the table): ` + f.map(x => (run.mode === 'single_grain' ? `disc ${x.position} grain ${x.grain}` : `disc ${x.position}`) + ` — ${x.reason}`).join(' / ') : '';
+  $('optNote').textContent = 'SAR settings applied: ' + optSummary(run.opt);
   renderModel();
   const first = run.dec.indexOf(true);
   sel = first >= 0 ? first : 0;
@@ -500,11 +556,15 @@ async function drawUnitCurve(u, token) {
 }
 
 async function drawDR(u, token) {
-  const args = { position: u.position, signal_integral: run.sig, background_integral: run.bg, mode: run.mode,
+  const args = { position: u.position, signal_integral: run.sig, background_integral: run.bg, mode: run.mode, options: run.opt,
     ...(run.mode === 'single_grain' ? { grain: u.grain } : {}) };
   let d;
-  try { d = (await cached('dose_response', args)).result; } catch (e) { if (token === selToken) plotMessage('dDR', 'Could not load the dose-response curve: ' + e.message); return; }
+  try { d = (await cached('dose_response', args)).result; } catch (e) {
+    if (token === selToken) { plotMessage('dDR', 'Could not load the dose-response curve: ' + e.message); renderSarDetail(null, e.message); }
+    return;
+  }
   if (token !== selToken) return;
+  renderSarDetail(d);
   const P = d.points;
   const regen = P.filter(p => p.name !== 'Natural' && !p.repeated && p.dose > 0), rep = P.filter(p => p.repeated),
         zero = P.filter(p => p.name !== 'Natural' && p.dose === 0), nat = P.find(p => p.name === 'Natural');
@@ -524,6 +584,48 @@ async function drawDR(u, token) {
   }
   plot('dDR', traces, { ...BASE, shapes, title: title('Dose-response curve' + (d.de == null ? ' · no De' : '')),
     xaxis: ax({ title: 'Regeneration dose (s)', rangemode: 'tozero' }), yaxis: ax({ title: 'Lx/Tx', rangemode: 'tozero' }), showlegend: 'big' }, PC);
+}
+
+// Analyst screens ③ (Lx/Tx table) and ④ (curve fit result). d = dose_response result (same options and seed, so De matches the table).
+// As in Analyst, Signal and Test Signal are signal-integral sums; BG and Test BG are backgrounds scaled to the signal channel count.
+const FIT_EQ = {
+  LIN: 'y = a + b·x', QDR: 'y = a + b·x + c·x²', EXP: 'y = a·(1 − exp(−(x + c)/b))',
+  'EXP+LIN': 'y = a·(1 − exp(−(x + c)/b) + g·x)', 'EXP+EXP': 'y = a1·(1 − exp(−x/b1)) + a2·(1 − exp(−x/b2))' };
+const sig3 = v => v == null ? '—' : Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-2 && v !== 0) ? Number(v).toExponential(2) : Number(v).toPrecision(4);
+function renderSarDetail(d, err) {
+  const t = $('lxtx'), box = $('fitBox'); t.replaceChildren(); box.replaceChildren();
+  if (!d) { $('lxtxNote').textContent = ''; box.append(el('p', 'Could not compute: ' + (err || ''), 'note')); return; }
+  const h = el('tr'); ['', 'Dose (s)', 'Signal', 'BG', 'Test Signal', 'Test BG', 'Lx/Tx', 'Lx/Tx Err', 'Fit'].forEach(x => h.append(el('th', x))); t.append(h);
+  d.points.forEach(p => {
+    const r = el('tr', null, p.used === false && p.name !== 'Natural' ? 'off' : '');
+    const name = p.name === 'Natural' ? 'N' : p.name + (p.repeated ? ' (repeat)' : '');
+    r.append(el('td', name), el('td', p.name === 'Natural' ? 'Natural' : fmt(p.dose, 0), 'num'), el('td', fmt(p.signal, 0), 'num'), el('td', fmt(p.bg, 1), 'num'),
+      el('td', fmt(p.test_signal, 0), 'num'), el('td', fmt(p.test_bg, 1), 'num'), el('td', fmt(p.lxtx, 3), 'num'), el('td', fmt(p.lxtx_error, 3), 'num'),
+      el('td', p.name === 'Natural' ? '—' : p.used == null ? '' : p.used ? 'used' : 'excluded'));
+    t.append(r);
+  });
+  $('lxtxNote').textContent = '· Lx/Tx = (Signal − BG) / (Test Signal − Test BG)';
+
+  const o = d.options, F = d.fit_detail;
+  box.append(el('p', `Curve fitting: ${d.fit}` + (o.fit_weighting === 'analyst' ? ' · 1/σ² weighted' : ' · Luminescence weighting') + (o.force_origin ? ' · through origin' : ''), 'axis'), el('p', FIT_EQ[d.fit] || d.formula || '', 'eq'));
+  const dl = el('dl');
+  const row = (k, v) => dl.append(el('dt', k), el('dd', v));
+  if (F) {
+    F.params.forEach(p => row(p.name, `${sig3(p.estimate)} ± ${sig3(p.std_error)}`));
+    row('Average deviation', sig3(F.avg_dev) + ' (Lx/Tx)');
+    row('Reduced χ²', fmt(F.reduced_chi2, 2));
+  } else row('Parameters', 'no fit object');
+  box.append(dl);
+  const res = el('dl');
+  const row2 = (k, v) => res.append(el('dt', k), el('dd', v));
+  row2('De (s)', d.de == null ? 'not computable' : `${fmt(d.de, 2)} ± ${fmt(d.de_error, 2)}`);
+  if (o.de_error === 'interpolate') row2('De range', `${fmt(d.de_error_lower, 2)} – ${fmt(d.de_error_upper, 2)} (Ln/Tn ± error interpolated` + (o.fit_error ? ' + average deviation)' : ')'));
+  else row2('Error method', `Monte Carlo ×${o.n_mc}`);
+  row2('Recycling', arr(d.recycling).length ? arr(d.recycling).map(r => `${fmt(r.ratio, 2)} ± ${fmt(r.error, 2)} (${r.label})`).join(', ') : 'no repeated point');
+  row2('Recuperation', arr(d.recuperation).length ? arr(d.recuperation).map(r => `${fmt(r.percent, 1)} ± ${fmt(r.error, 1)}% (${r.label})`).join(', ') : 'no zero-dose point');
+  box.append(el('p', 'Result', 'axis'), res);
+  box.append(el('p', 'Average deviation = √(Σ(predicted − measured)²/n), Duller 2007 Eqn 7. May differ from Analyst\'s Average error in fit (formula being checked).', 'note'),
+    el('p', 'Reduced χ² = Σ((measured − predicted)/error)²/(n − parameters). Grey rows = points left out of the fit. Parameter errors are not scaled by the residuals (with 1/σ² weighting).', 'note'));
 }
 
 function drawHist(u) {
