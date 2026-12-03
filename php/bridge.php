@@ -127,3 +127,70 @@ function run_r(string $action, array $args, string $work_dir, ?string $keep_as =
 
     return $result;
 }
+
+// ---- Long calculations (single-grain SAR) run as background jobs.
+//
+// A single-grain BINX holds thousands of grains, so SAR takes minutes (measured: 3,600 grains in about 2.5-3 min).
+// Waiting within one request hits PHP's execution limit and the nginx/Apache response timeout (60 s by default).
+// So Rscript is started and left running, a job id is returned at once, and the browser asks for progress with the job action.
+// Files: {sample}/jobs/{id}.in.json (input) · .json (output) · .progress.json (written by R) · .job.json (result file name, pid)
+
+function job_path(string $dir, string $job, string $suffix): string
+{
+    return $dir . '/jobs/' . $job . $suffix;
+}
+
+function start_r_job(string $action, array $args, string $dir, ?string $keep_as): array
+{
+    if (!is_dir($dir . '/jobs') && !@mkdir($dir . '/jobs', 0775, true)) {
+        return ['ok' => false, 'error' => 'Could not create the job folder. Check that the web server account can write to outputs/.'];
+    }
+    $job = $action . '-' . date('His') . '-' . bin2hex(random_bytes(4));
+    $in = job_path($dir, $job, '.in.json');
+    $out = job_path($dir, $job, '.json');
+    $args['progress_file'] = job_path($dir, $job, '.progress.json');   // path set by the server (the browser cannot choose it)
+    file_put_contents($in, json_encode(['action' => $action, 'args' => $args], JSON_UNESCAPED_UNICODE));
+
+    // nohup + &: R keeps running after the request ends. echo $! gives the pid, used to check whether it died.
+    $cmd = 'nohup ' . escapeshellarg(RSCRIPT) . ' ' . escapeshellarg(ROOT . '/R/run.R') . ' '
+        . escapeshellarg($in) . ' ' . escapeshellarg($out) . ' > ' . escapeshellarg(job_path($dir, $job, '.log'))
+        . ' 2>&1 & echo $!';
+    $pid = (int) trim((string) shell_exec($cmd));
+    file_put_contents(job_path($dir, $job, '.job.json'), json_encode(['action' => $action, 'keep_as' => $keep_as, 'pid' => $pid, 'started' => time()]));
+
+    return ['ok' => true, 'action' => $action, 'job' => $job];
+}
+
+// Job status. When finished, the run.R output as is (kept in the sample folder under the result file name, if any); otherwise progress.
+function r_job_status(string $dir, string $job): array
+{
+    if (!preg_match('/^[a-z_]+-[0-9]{6}-[0-9a-f]{8}$/', $job) || !is_file(job_path($dir, $job, '.job.json'))) {
+        return ['ok' => false, 'error' => 'Job not found.'];
+    }
+    $info = read_json(job_path($dir, $job, '.job.json'));
+    $out = job_path($dir, $job, '.json');
+
+    if (is_file($out)) {
+        $result = read_json($out) ?? ['ok' => false, 'error' => 'Could not read the R output JSON.'];
+        // Keep the result as sar.json etc. and clean up the job files (so each run does not pile up MBs). The log and .job.json stay as a record.
+        $keep = $info['keep_as'] ?? null;
+        $keep ? rename($out, $dir . '/' . $keep) : unlink($out);
+        @unlink(job_path($dir, $job, '.in.json'));
+        @unlink(job_path($dir, $job, '.progress.json'));
+        file_put_contents(job_path($dir, $job, '.job.json'), json_encode($info + ['finished' => time()]));
+        return $result;
+    }
+    if (isset($info['finished'])) {
+        return ['ok' => false, 'error' => 'Job already finished. The result is saved in the sample folder.'];
+    }
+
+    $p = read_json(job_path($dir, $job, '.progress.json')) ?? ['done' => 0, 'total' => null];
+    // Did R die without output (e.g. out of memory)? On servers with no way to check, treat it as still running.
+    $pid = (int) ($info['pid'] ?? 0);
+    $alive = $pid <= 0 || (function_exists('posix_kill') ? posix_kill($pid, 0) : (is_dir('/proc') ? is_dir('/proc/' . $pid) : true));
+    if (!$alive && !is_file($out)) {
+        $log = is_file(job_path($dir, $job, '.log')) ? array_slice(file(job_path($dir, $job, '.log'), FILE_IGNORE_NEW_LINES), -3) : [];
+        return ['ok' => false, 'error' => 'The R job ended without a result: ' . implode(' / ', $log)];
+    }
+    return ['ok' => true, 'action' => 'job', 'running' => true, 'done' => $p['done'] ?? 0, 'total' => $p['total'] ?? null];
+}

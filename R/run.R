@@ -14,6 +14,7 @@
 #
 # Actions (args):
 #   inspect        path
+#   records        path, offset?, limit?, columns?   (one page of the record table: chosen columns among all BIN header fields)
 #   curve          path, position, record_index, grain?, mode?
 #   sar            path, positions, signal_integral, background_integral, mode?, seed?, progress_file?
 #   dose_response  path, position, signal_integral, background_integral, grain?, mode?, seed?
@@ -37,21 +38,33 @@ suppressPackageStartupMessages({
   if (is.null(args[[name]])) default else args[[name]]
 }
 
+# Record table: every BIN header field (lower-case column names) + record_index.
+# record_index = sequence number within the analysis unit (POSITION, +GRAIN for single-grain).
+# .position_records() takes records in metadata order, so this is the same numbering.
+# Values exactly as read_BIN2R read them. SEL is Luminescence's selection flag (not a file field), so it is dropped.
+.record_table <- function(meta) {
+  unit_key <- paste(meta$POSITION, meta$GRAIN)
+  record_index <- ave(seq_len(nrow(meta)), unit_key, FUN = seq_along)
+  cols <- setdiff(colnames(meta), "SEL")
+  records <- data.frame(record_index = record_index, meta[, cols, drop = FALSE])
+  names(records) <- tolower(names(records))
+  records
+}
+
+# Record columns inspect puts on the page: only those used to pick curves and find SAR units.
+# A single-grain BINX has tens of thousands of records (measured: 57,600), so with every field (~80 columns)
+# inspect.json reached 70 MB, exceeded PHP's memory (128 MB default) and froze the browser.
+# The other fields come one table page at a time from the records action.
+.INSPECT_COLS <- c("record_index", "position", "grain", "ltype", "dtype", "npoints", "irr_time", "temperature")
+.RECORDS_MAX_LIMIT <- 1000L
+
 .ACTIONS <- list(
   inspect = function(a) {
     info <- inspect_positions(a$path)
     meta <- load_bin_data(a$path)$metadata
 
-    # record_index = sequence number within the analysis unit (POSITION, +GRAIN for single-grain).
-    # .position_records() takes records in metadata order, so this is the same numbering.
-    unit_key <- paste(meta$POSITION, meta$GRAIN)
-    record_index <- ave(seq_len(nrow(meta)), unit_key, FUN = seq_along)
-
-    # Pass every BIN header field (the upload tab lets the user pick columns, Analyst-style). Values exactly as read_BIN2R read them.
-    # SEL is Luminescence's selection flag (not a file field), an internal column, so it is dropped.
-    cols <- setdiff(colnames(meta), "SEL")
-    records <- data.frame(record_index = record_index, meta[, cols, drop = FALSE])
-    names(records) <- tolower(names(records))
+    all_records <- .record_table(meta)
+    records <- all_records[, intersect(.INSPECT_COLS, names(all_records)), drop = FALSE]
 
     # File header info (sample name, user, measurement date, ...): shown in the sample list. All values if there are several.
     # BIN DATE is a ddmmyy string. null if it cannot be read.
@@ -72,6 +85,8 @@ suppressPackageStartupMessages({
       positions = .arr(info$positions),
       grains = data.frame(position = info$grain_position, grain = info$grain),
       record_types = .arr(info$record_types),
+      # columns the record table can show (fields the records action returns)
+      record_fields = .arr(names(all_records)),
       header = list(
         sample = distinct("SAMPLE"), comment = distinct("COMMENT"), user = distinct("USER"),
         sequence = distinct("SEQUENCE"), lightsource = distinct("LIGHTSOURCE"),
@@ -79,6 +94,23 @@ suppressPackageStartupMessages({
       ),
       records = records
     )
+  },
+
+  # One page of the record table. offset starts at 0, limit is at most .RECORDS_MAX_LIMIT.
+  # With columns, only those (unknown names ignored); without, all. record_index is always included.
+  records = function(a) {
+    all_records <- .record_table(load_bin_data(a$path)$metadata)
+    total <- nrow(all_records)
+    offset <- as.integer(.opt(a, "offset", 0L))
+    limit <- as.integer(.opt(a, "limit", 200L))
+    if (length(offset) != 1 || is.na(offset) || offset < 0) stop("offset must be an integer of 0 or more.")
+    if (length(limit) != 1 || is.na(limit) || limit < 1 || limit > .RECORDS_MAX_LIMIT) {
+      stop("limit must be an integer from 1 to ", .RECORDS_MAX_LIMIT, ".")
+    }
+    cols <- names(all_records)
+    if (!is.null(a$columns)) cols <- c("record_index", intersect(setdiff(as.character(a$columns), "record_index"), cols))
+    rows <- if (offset < total) seq(offset + 1L, min(total, offset + limit)) else integer(0)
+    list(total = total, offset = offset, columns = .arr(cols), rows = all_records[rows, cols, drop = FALSE])
   },
 
   curve = function(a) {

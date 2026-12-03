@@ -193,8 +193,20 @@ r <- call_run("inspect", list(path = fixture))
 stopifnot(
   "inspect succeeds" = r$ok && r$status == 0,
   "records table" = length(r$result$records) == nrow(CWOSL.SAR.Data@METADATA),
-  "positions array" = length(r$result$positions) == 24
+  "positions array" = length(r$result$positions) == 24,
+  "inspect records carry only the needed columns" = !("fname" %in% names(r$result$records[[1]])) &&
+    "fname" %in% unlist(r$result$record_fields)
 )
+
+# records: one page of the record table (chosen columns + record_index). The last page holds what is left.
+n_rec <- nrow(CWOSL.SAR.Data@METADATA)
+r <- call_run("records", list(path = fixture, offset = n_rec - 3, limit = 200, columns = c("position", "fname")))
+stopifnot(
+  "records page" = r$ok && r$result$total == n_rec && length(r$result$rows) == 3,
+  "records chosen columns" = identical(names(r$result$rows[[1]]), c("record_index", "position", "fname"))
+)
+r <- call_run("records", list(path = fixture, limit = 5000))
+stopifnot("records limit cap" = !r$ok && grepl("limit", r$error))
 
 r <- call_run("curve", list(path = fixture, position = 1, record_index = 2))
 stopifnot("curve data" = r$ok && length(r$result$x) == length(r$result$y) && length(r$result$x) > 1)

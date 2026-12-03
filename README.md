@@ -30,7 +30,7 @@ raw data → signal analysis → De distribution analysis → model recommendati
 
 | Component | Location | Status |
 |---|---|---|
-| ① Load | `R/01_load.R` | Reads BIN/RDA, detects single-grain vs single-aliquot automatically |
+| ① Load | `R/01_load.R` | Reads BIN/BINX/RDA, detects single-grain vs single-aliquot automatically |
 | ② Signal | `R/02_signal.R` | Records per POSITION (+GRAIN), signal curve data |
 | ③ SAR | `R/03_sar.R` | De and QC classification per analysis unit, single-grain / single-aliquot modes, progress file |
 | ④ Distribution diagnostics | `R/04_distribution.R` | Overdispersion, skewness, FMM BIC, radial plot coordinates |
