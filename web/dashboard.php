@@ -70,6 +70,7 @@ if ($meta === null || $inspect === null) {
       <div class="card facts" id="facts"></div>
       <h3>Records</h3>
       <div class="tablewrap"><table id="discs"></table></div>
+      <div class="row" id="recPager" hidden><button class="btn" type="button" id="recPrev">Previous</button><span class="note" id="recPage"></span><button class="btn" type="button" id="recNext">Next</button></div>
       <div class="card cols">
         <div class="headrow"><span class="note">Columns to show · check to add to the table</span><button class="btn" type="button" id="colsNone">Deselect all</button></div>
         <div id="cols"></div>

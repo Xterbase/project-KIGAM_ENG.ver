@@ -48,6 +48,18 @@ async function api(action, args) {
     return j;
   } finally { busy(-1); }
 }
+// Background jobs (SAR): poll progress every second with the job id from the start response, and return the run.R output when done.
+// A single-grain file takes minutes, so waiting within one request would hit the server's response timeout.
+async function apiJob(action, args, onProgress) {
+  const start = await api(action, args);
+  if (!start.job) return start;   // a server that does not use jobs (older api.php) returns the result at once
+  for (;;) {
+    await new Promise(r => setTimeout(r, 1000));
+    const j = await api('job', { job: start.job });
+    if (!j.running) return j;
+    onProgress?.(j.done, j.total);
+  }
+}
 // Curves and dose responses are identical for identical inputs, so each is fetched once (removed on failure so it can be retried).
 const cache = new Map();
 function cached(action, args) {
@@ -256,7 +268,8 @@ const byDisc = {};
 I.grains.forEach(g => (byDisc[g.position] ??= []).push(g.grain));
 const recsOf = (p, g) => I.records.filter(r => r.position == p && r.grain == g);
 const firstOsl = (p, g) => recsOf(p, g).find(r => r.ltype !== 'TL');   // SAR's natural signal (first OSL/IRSL record)
-const NCH = Math.max(...I.records.filter(r => r.ltype !== 'TL').map(r => r.npoints));
+// Spread arguments (Math.max(...)) hit the argument-count limit (Safari ~65k), so use reduce. There can be tens of thousands of records.
+const NCH = I.records.reduce((m, r) => r.ltype !== 'TL' && r.npoints > m ? r.npoints : m, 0);
 
 // Last De calculation: { mode, sig, bg, sar, dec, age, meta }. dec[i] = final verdict of unit i (true = Accept).
 // Starts from the automatic QC verdict and is changed with the Accept/Reject buttons. Recalculating resets it to the new automatic verdict.
@@ -306,20 +319,41 @@ function renderFile() {
   $('reupBtn').onclick = () => { $('upForm').hidden = false; $('reupBtn').hidden = true; };   // show the drop zone again in its initial state
   if (arr(I.ignored_objects).length) $('facts').append(el('p', `Other objects in the RDA (${arr(I.ignored_objects).join(', ')}) are not used.`, 'note'));
 
-  // Pick the columns to show in the box below and add them to the record table, as in Analyst. Fields missing from the file (older inspect.json) are left out of the list.
+  // Columns to choose from = BIN fields in the file (inspect's record_fields). Older inspect.json files carry every field in the records.
+  const fields = new Set(I.record_fields ? arr(I.record_fields) : Object.keys(I.records[0] || {}));
   const pick = $('cols'), on = new Set(['position', 'grain']);
-  COLS.filter(([k]) => k in I.records[0] && (SG || k !== 'grain')).forEach(([k, name]) => {
+  COLS.filter(([k]) => fields.has(k) && (SG || k !== 'grain')).forEach(([k, name]) => {
     const c = el('input'), l = el('label'); c.type = 'checkbox'; c.checked = on.has(k); c.dataset.k = k;
     c.onchange = () => { c.checked ? on.add(k) : on.delete(k); drawRecs(); };
     l.append(c, name); pick.append(l);
   });
   $('colsNone').onclick = () => { on.clear(); pick.querySelectorAll('input').forEach(c => { c.checked = false; }); drawRecs(); };
-  // shortcut: draws every record into the DOM (882 is instant); files with tens of thousands need pagination
-  function drawRecs() {
-    const cols = [['record_index', 'Rec.#'], ...COLS.filter(([k]) => on.has(k))], t = $('discs'), h = el('tr');
+
+  // The record table is drawn in pages. A single-grain BINX has tens of thousands of records, which freeze the browser if put in the DOM at once.
+  // If every chosen column is in the records on the page (I.records), draw at once; otherwise fetch just that page from R (records action).
+  const PAGE = 200, total = I.records.length;
+  let page = 0, recToken = 0;
+  async function drawRecs() {
+    const cols = [['record_index', 'Rec.#'], ...COLS.filter(([k]) => on.has(k))], t = $('discs'), h = el('tr'), token = ++recToken;
+    const from = page * PAGE, keys = cols.slice(1).map(([k]) => k);
+    let rows;
+    if (keys.every(k => k in (I.records[0] || {}))) rows = I.records.slice(from, from + PAGE);
+    else {
+      $('recPage').textContent = 'Loading…';
+      try { rows = arr((await cached('records', { offset: from, limit: PAGE, columns: keys })).result.rows); }
+      catch (e) { if (token === recToken) $('recPage').textContent = 'Could not load records: ' + e.message; return; }
+      if (token !== recToken) return;
+    }
     cols.forEach(([, name]) => h.append(el('th', name))); t.replaceChildren(h);
-    I.records.forEach((rec, i) => { const r = el('tr'); cols.forEach(([k]) => r.append(el('td', k === 'record_index' ? i + 1 : rec[k] ?? '—'))); t.append(r); });
+    // Rec.# = position in the file (not record_index, which counts within the analysis unit)
+    rows.forEach((rec, i) => { const r = el('tr'); cols.forEach(([k]) => r.append(el('td', k === 'record_index' ? from + i + 1 : rec[k] ?? '—'))); t.append(r); });
+    const last = Math.max(0, Math.ceil(total / PAGE) - 1);
+    $('recPage').textContent = `${(from + 1).toLocaleString()}–${Math.min(total, from + PAGE).toLocaleString()} of ${total.toLocaleString()}`;
+    $('recPrev').disabled = page === 0; $('recNext').disabled = page >= last;
+    $('recPager').hidden = last === 0;
   }
+  $('recPrev').onclick = () => { page--; drawRecs(); };
+  $('recNext').onclick = () => { page++; drawRecs(); };
   drawRecs();
 }
 // Columns that can be added to the table: same names and order as Analyst's Display Information list. Values are the inspect records' BIN fields (read_BIN2R) as is.
@@ -433,9 +467,11 @@ $('runForm').onsubmit = async e => {
 
   $('runBtn').disabled = true;
   clearTimeout(ageTimer); ageToken++;   // drop model calculations still pending from verdict changes on the previous result
-  const t0 = Date.now(), tick = setInterval(() => { $('runStatus').textContent = `Calculating De · ${Math.round((Date.now() - t0) / 1000)} s`; }, 500);
+  let prog = '';
+  const t0 = Date.now(), tick = setInterval(() => { $('runStatus').textContent = `Calculating De${prog} · ${Math.round((Date.now() - t0) / 1000)} s`; }, 500);
   try {
-    const s = await api('sar', { positions: arr(I.positions), signal_integral: sig, background_integral: bg, mode });
+    const s = await apiJob('sar', { positions: arr(I.positions), signal_integral: sig, background_integral: bg, mode },
+      (done, total) => { if (total) prog = ` · ${done.toLocaleString()}/${total.toLocaleString()} units`; });
     const dec = s.result.units.map(AUTO);
     run = { mode, sig, bg, sar: s.result, dec, age: null, meta: s.meta };
     run.age = await ageModel();

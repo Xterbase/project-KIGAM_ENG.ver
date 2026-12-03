@@ -32,6 +32,14 @@ distribution. Validation and error messages live in R and surface as exceptions.
   grain flipped between pass and fail across seeds (up to 84% De-error change on dim
   grains). `run_sar_analysis()` seeds each unit (`seed`, stamped on results), so a verdict
   does not depend on which other units were selected.
+- **BIN/BINX parses are also cached on disk** as a hidden `.<file>.rds` next to the file,
+  holding the same key, because every web request is a fresh R process (77 MB BINX: parse
+  4.7 s → readRDS 0.1 s). A changed file re-parses; an unwritable folder just skips the cache.
+- **Single-grain BINX files are large**: 57,600 records / 3,600 grains in 77 MB. `inspect`
+  therefore carries only the columns the dashboard needs (`.INSPECT_COLS` in `run.R`); with
+  every BIN field it was 70 MB and exhausted PHP's 128 MB memory on upload. Other fields
+  come a page at a time from the `records` action. SAR on such a file takes ~3 min and
+  peaks at ~800 MB RSS (local measurement), so it runs as a background job (`php/bridge.php`).
 - **The `.bin_cache` key is `path + mtime + size` only.** If an object picker is added (an
   `.rda` may hold several `Risoe.BINfileData`), `object_name` must join the key.
 - **Batch stages collect per-item failures instead of aborting.** `run_sar_analysis`

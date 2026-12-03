@@ -112,7 +112,7 @@ signatures:
   draws richer, colour-coded charts. `R/run.R` is the only interface:
   `Rscript R/run.R input.json output.json`, input `{"action", "args"}`, output
   `{"ok", "action", "result" | "error", "meta"}`, exit 0/1 (the file is written either way).
-  Actions: `inspect`, `curve`, `sar`, `dose_response`, `age_model`. JSON rules the browser
+  Actions: `inspect`, `records`, `curve`, `sar`, `dose_response`, `age_model`. JSON rules the browser
   relies on: array fields stay arrays even with one element (`I()`), tables are arrays of row
   objects, NA/NaN/Inf become `null`, numbers are not rounded. The analysis layer draws no
   images: the PNG path (`save_rlum_record_plot`, `.save_png`, `plot_dir`, radial/abanico
@@ -123,8 +123,10 @@ signatures:
   - The dose-response `curve_x/curve_y` evaluate Luminescence's `Formula`, whose
     coefficients are rounded to 3 significant digits — display only (~0.03% off at De);
     De itself comes from the unrounded fit.
-  - `inspect` returns every record row (~240 KB for 882 records). A full single-grain file
-    (~86,000 records) would be ~24 MB — paginate or filter before that reaches a browser.
+  - `inspect` returns every record row but only the columns the dashboard needs
+    (2026-12-03: a 77 MB single-grain BINX has 57,600 records; with all ~80 BIN fields the
+    file was 70 MB and PHP ran out of memory on upload, now 7 MB). `records` returns any
+    fields one page at a time (`offset`, `limit` ≤ 1000, `columns`) for the record table.
 - **R bridge — decided (2026-09-24): PHP calls `Rscript` per request (approach A).** The
   server runs nginx + Apache + PHP; SSH is the admin channel only, not the request path.
   Request flow: browser → nginx → Apache → PHP → `Rscript R/run.R` → `R/Analysis.R`.
@@ -142,10 +144,12 @@ signatures:
     If SAR exceeds PHP's execution limit, run it as a background job with progress.
 - **Execution model.** SAR runs serially per unit (POSITION, or POSITION + GRAIN);
   `run_sar_analysis(progress_file=)` rewrites `{"done", "total"}` JSON atomically after each
-  unit, for the web layer's progress bar. At single-grain scale (thousands of
-  grains) the runtime is unmeasured on the server; if it is minutes, the web layer needs
-  background jobs with progress. Local trial: ~0.04–0.06 s per grain SAR, so ~4,800 grains
-  ≈ 3–5 min serial — above PHP's default 30 s limit.
+  unit, for the web layer's progress bar. Since 2026-12-03 `api.php` runs `sar` as a
+  background job (`start_r_job()` in `php/bridge.php`: `nohup Rscript … &`, files under
+  `{sample}/jobs/`), returns `{job}` at once, and the browser polls the `job` action every
+  second for `{done, total}` until the run.R output arrives (then kept as `sar.json`).
+  Reason: a real single-grain BINX (3,600 grains) takes ~3 min locally and ~800 MB RSS,
+  past PHP's and nginx/Apache's default 60 s response limits. Server runtime unmeasured.
 - **Frontend stack.** PHP renders pages (HTML/CSS/JS in the browser); the JS/UI approach
   beyond that is open. Decided: no separate SAR screen —
   SAR exists to feed the De distribution, so its results (De, QC verdicts) are shown within
@@ -166,7 +170,9 @@ signatures:
   only (the repo root would expose `.git/`, `R/`, and uploaded measurement files in
   `outputs/`). The web server account needs write access to `outputs/` and `Luminescence`
   in the *system* R library. Upload size is capped by nginx `client_max_body_size`
-  (default 1 MB) as well as php.ini.
+  (default 1 MB) as well as php.ini; single-grain BINX files are 60–80 MB.
+  `web/.user.ini` raises the PHP limits to 200M where PHP runs as FastCGI (PHP-FPM);
+  under mod_php it is ignored and php.ini must be changed.
 - **LLM layer.** RAG over an OCR'd luminescence-literature corpus that *explains* the
   rule-picked model with citations. Its interaction shape (free prompt vs structured
   narration) is not decided — do not assume a chat UI.
