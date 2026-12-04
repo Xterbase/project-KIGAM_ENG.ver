@@ -32,6 +32,10 @@ distribution. Validation and error messages live in R and surface as exceptions.
   grain flipped between pass and fail across seeds (up to 84% De-error change on dim
   grains). `run_sar_analysis()` seeds each unit (`seed`, stamped on results), so a verdict
   does not depend on which other units were selected.
+- **BIN/BINX parses are also cached on disk** as a hidden `.<file>.rds` next to the file,
+  holding `list(key, data)` with the same key as `.bin_cache`. Each web request is a new R
+  process, so without it every `curve` call re-parsed a single-grain BINX (~6 s; `readRDS`
+  ~0.1 s). Written via a temp file + rename; skipped when the folder is not writable.
 - **The `.bin_cache` key is `path + mtime + size` only.** If an object picker is added (an
   `.rda` may hold several `Risoe.BINfileData`), `object_name` must join the key.
 - **Batch stages collect per-item failures instead of aborting.** `run_sar_analysis`
