@@ -13,10 +13,13 @@
 #   - NA / NaN / Inf are null. Numbers are not rounded (digits = NA).
 #
 # Actions (args):
-#   inspect        path
+#   inspect        path, records_dir?  (records_dir: write the record table as one file per disc — set by PHP only)
 #   curve          path, position, record_index, grain?, mode?
-#   sar            path, positions, signal_integral, background_integral, mode?, seed?, progress_file?
-#   dose_response  path, position, signal_integral, background_integral, grain?, mode?, seed?
+#   sar            path, positions, signal_integral, background_integral, mode?, seed?, progress_file?, options?
+#   dose_response  path, position, signal_integral, background_integral, grain?, mode?, seed?, options?
+#                  options = Analyst-style SAR options (fit, Acceptance criteria, error calculation). Keys and meanings:
+#                  .SAR_OPTION_DEFAULTS in 03_sar.R. Missing keys take the default; a null criterion value turns it off.
+#                  The full set of options actually used is kept in the result's options.
 #   age_model      de, de_error, sigmab, model?, max_k?, selection?
 #                  selection = per-unit verdicts [{position, grain, auto, final}] — not used in the calculation;
 #                  kept as-is in the result (records which units a person overturned).
@@ -62,7 +65,29 @@ suppressPackageStartupMessages({
     dates <- if ("DATE" %in% colnames(meta)) as.Date(as.character(meta$DATE), "%d%m%y") else NA
     date_of <- function(f) if (all(is.na(dates))) NULL else format(f(dates, na.rm = TRUE))
 
-    list(
+    # The record table has tens of thousands of rows for a single-grain file (57,600 records -> ~70 MB JSON), so it is not sent in one response.
+    # With records_dir (a path inside the sample folder chosen by PHP) it is split into one file per disc, {position}.json,
+    # and the result keeps only a summary (n_records, n_channels, record_fields). Without it, the whole records table is included as before.
+    osl <- !grepl("^TL", records$ltype)
+    summary <- list(
+      n_records = nrow(records),
+      n_channels = if (any(osl)) max(records$npoints[osl]) else max(records$npoints),
+      record_fields = .arr(names(records))
+    )
+    if (!is.null(a$records_dir)) {
+      dir.create(a$records_dir, showWarnings = FALSE, recursive = TRUE)
+      old <- list.files(a$records_dir, "\\.json$", full.names = TRUE)
+      unlink(old)   # so that old disc files do not mix in when inspect runs again
+      for (part in split(records, records$position)) {
+        f <- file.path(a$records_dir, paste0(part$position[1], ".json"))
+        rownames(part) <- NULL
+        write_json(part, paste0(f, ".tmp"), auto_unbox = TRUE, digits = NA, na = "null", null = "null", pretty = FALSE)
+        file.rename(paste0(f, ".tmp"), f)
+      }
+      records <- NULL
+    }
+
+    c(list(
       file = info$file,
       file_type = info$file_type,
       object_name = info$object_name,
@@ -76,9 +101,8 @@ suppressPackageStartupMessages({
         sample = distinct("SAMPLE"), comment = distinct("COMMENT"), user = distinct("USER"),
         sequence = distinct("SEQUENCE"), lightsource = distinct("LIGHTSOURCE"),
         date_first = date_of(min), date_last = date_of(max)
-      ),
-      records = records
-    )
+      )
+    ), summary, if (!is.null(records)) list(records = records))
   },
 
   curve = function(a) {
@@ -93,19 +117,21 @@ suppressPackageStartupMessages({
       a$path, a$positions, a$signal_integral, a$background_integral,
       mode = .opt(a, "mode", "single_aliquot"),
       seed = .opt(a, "seed", 1L),
-      progress_file = .opt(a, "progress_file")
+      progress_file = .opt(a, "progress_file"),
+      options = .opt(a, "options")
     )
 
     list(
       mode = s$mode,
       seed = s$seed,
+      options = s$options,
       signal_integral = .arr(s$signal_integral),
       background_integral = .arr(s$background_integral),
       n_requested = s$n_requested,
       n_success = s$n_success,
       n_failed = s$n_failed,
       units = data.frame(
-        position = s$position, grain = s$grain, de = s$de, de_error = s$de_error,
+        position = s$position, grain = s$grain, de = s$de, de_error = s$de_error, de_error_mc = s$de_error_mc,
         rc_status = s$rc_status, fit = s$fit, recycling_ratio = s$recycling_ratio,
         recuperation = s$recuperation, warning = s$warning
       ),
@@ -123,7 +149,8 @@ suppressPackageStartupMessages({
       a$path, a$position, a$signal_integral, a$background_integral,
       grain = .opt(a, "grain"),
       mode = .opt(a, "mode", "single_aliquot"),
-      seed = .opt(a, "seed", 1L)
+      seed = .opt(a, "seed", 1L),
+      options = .opt(a, "options")
     )
     d$signal_integral <- .arr(d$signal_integral)
     d$background_integral <- .arr(d$background_integral)

@@ -9,10 +9,15 @@ require __DIR__ . '/../php/bridge.php';
 $id = (string) ($_GET['id'] ?? '');
 $dir = sample_dir($id);
 $meta = $dir ? read_json($dir . '/meta.json') : null;
-$inspect = $dir ? read_json($dir . '/inspect.json') : null;
+// Large files uploaded before the record table was split per disc (before 2026-12-04) have an inspect.json of tens of MB,
+// which exceeds memory_limit when decoded. Such samples are not opened; the user is asked to upload again.
+$legacy_big = $dir && !is_dir($dir . '/records') && is_file($dir . '/inspect.json') && filesize($dir . '/inspect.json') > 8 * 1048576;
+$inspect = $dir && !$legacy_big ? read_json($dir . '/inspect.json') : null;
 $error = null;
 
-if ($meta === null || $inspect === null) {
+if ($legacy_big) {
+    $error = 'Large file saved in the old format; not opened. Upload the same file again to open it.';
+} elseif ($meta === null || $inspect === null) {
     http_response_code(404);
     $error = 'Sample not found.';
 } elseif (!$inspect['ok']) {
@@ -45,7 +50,7 @@ if ($meta === null || $inspect === null) {
       <li data-v="upload"><a class="tab" href="#upload"><span class="dot"></span>Upload<span class="num">01</span></a>
         <div class="sub"><ul><li><a href="#file">Uploaded file info</a></li><li><a href="#uplist">Recent uploads</a></li></ul></div></li>
       <li data-v="calc"><a class="tab" href="#calc"><span class="dot"></span>De calculation &amp; distribution<span class="num">02</span></a>
-        <div class="sub"><ul><li><a href="#sigcurve">Curves</a></li><li><a href="#sigrun">Analysis settings</a></li><li><a href="#dplots">Five charts</a></li><li><a href="#dmap">Disc map</a></li><li><a href="#dtable">Results per unit</a></li><li><a href="#dqc">QC of selected unit</a></li></ul></div></li>
+        <div class="sub"><ul><li><a href="#sigcurve">Curves</a></li><li><a href="#sigrun">Analysis settings</a></li><li><a href="#dplots">Five charts</a></li><li><a href="#dsar">Lx/Tx table · fit</a></li><li><a href="#dmap">Disc map</a></li><li><a href="#dtable">Results per unit</a></li><li><a href="#dqc">QC of selected unit</a></li></ul></div></li>
       <li data-v="model"><a class="tab" href="#model"><span class="dot"></span>Age model<span class="num">03</span></a>
         <div class="sub"><ul><li><a href="#modelBox">Recommendation · representative dose</a></li></ul></div></li>
     </ul>
@@ -69,6 +74,11 @@ if ($meta === null || $inspect === null) {
       <h3 id="file">Uploaded file info</h3>
       <div class="card facts" id="facts"></div>
       <h3>Records</h3>
+      <!-- A single-grain file has tens of thousands of records, so they are loaded and shown one disc at a time (api.php records). -->
+      <div class="row">
+        <label>Disc <select id="recPos"></select></label>
+        <span class="note" id="recNote"></span>
+      </div>
       <div class="tablewrap"><table id="discs"></table></div>
       <div class="card cols">
         <div class="headrow"><span class="note">Columns to show · check to add to the table</span><button class="btn" type="button" id="colsNone">Deselect all</button></div>
@@ -101,8 +111,53 @@ if ($meta === null || $inspect === null) {
             <label>Signal integral <span class="range"><input type="number" id="sig1" min="1" placeholder="6" required><i>:</i><input type="number" id="sig2" min="1" placeholder="10" required></span></label>
             <label>Background integral <span class="range"><input type="number" id="bg1" min="1" placeholder="81" required><i>:</i><input type="number" id="bg2" min="1" placeholder="100" required></span></label>
           </div>
+          <!-- Analyst SAR screen's right-hand panel (Parameters · Error Calculations · Acceptance Criteria) and Curve Fitting menu.
+               Values go as is to R (run.R options), which recalculates De and the Accept/Reject verdicts. Defaults = Luminescence defaults. -->
+          <div class="sarset" id="sarset">
+            <fieldset>
+              <legend>Curve fitting</legend>
+              <label>Fit <select id="optFit">
+                <option value="LIN">Linear · y = a + bx</option>
+                <option value="QDR">Quadratic · y = a + bx + cx²</option>
+                <option value="EXP" selected>Exponential · y = a(1 − e^(−(x+c)/b))</option>
+                <option value="EXP+LIN">Exponential + linear</option>
+                <option value="EXP+EXP">Sum of two exponentials</option>
+              </select></label>
+              <label>Weighting <select id="optWeight">
+                <option value="luminescence" selected>Luminescence (1/σ normalised)</option>
+                <option value="analyst">Analyst (1/σ², chi-square minimisation)</option>
+              </select></label>
+              <label class="chk"><input type="checkbox" id="optOrigin">Force growth curve through origin</label>
+              <label class="chk"><input type="checkbox" id="optRepeated" checked>Use recycled points for fitting</label>
+              <label class="chk"><input type="checkbox" id="optPrevBg">Use prev. BG for test dose</label>
+            </fieldset>
+            <fieldset>
+              <legend>Error calculation</legend>
+              <label>Measurement error <span class="unit"><input type="number" id="optMeasErr" min="0" max="50" step="0.1" value="0">%</span></label>
+              <label class="chk"><input type="radio" name="optDeErr" value="mc" checked>Monte Carlo <span class="unit"><input type="number" id="optNmc" min="10" max="10000" step="10" value="100">runs</span></label>
+              <label class="chk"><input type="radio" name="optDeErr" value="interpolate">Project Ln/Tn ± error onto the curve (Analyst default)</label>
+              <label class="chk sub"><input type="checkbox" id="optFitErr" checked>Incorporate error on curve fitting</label>
+            </fieldset>
+            <fieldset>
+              <legend>Acceptance criteria</legend>
+              <label class="chk"><input type="checkbox" id="optUseErr">Use errors when applying criteria</label>
+              <label class="chk crit"><input type="checkbox" id="onRecycling" checked>Recycling ratio limit <span class="unit"><input type="number" id="optRecycling" min="0" step="0.5" value="10">%</span></label>
+              <label class="chk crit"><input type="checkbox" id="onTestdose" checked>Max test dose error <span class="unit"><input type="number" id="optTestdose" min="0" step="0.5" value="10">%</span></label>
+              <label class="chk crit"><input type="checkbox" id="onPalaeo" checked>Max palaeodose error <span class="unit"><input type="number" id="optPalaeo" min="0" step="0.5" value="10">%</span></label>
+              <label class="chk crit"><input type="checkbox" id="onRecup" checked>Max recup. <select id="optRecupRef"><option value="natural">% of N</option><option value="largest">% of largest R</option></select>
+                <span class="unit"><input type="number" id="optRecup" min="0" step="0.5" value="10">%</span></label>
+              <label class="chk"><input type="checkbox" id="optTn3">Tn signal more than 3 sigma above BG</label>
+              <label class="chk"><input type="checkbox" id="optExceed" checked>Reject if De exceeds the largest regeneration dose</label>
+            </fieldset>
+          </div>
+          <p class="note">Change settings and press Calculate De to recalculate every unit and redo Accept/Reject.</p>
+          <p class="note">Weighting: Analyst fits with 1/σ² (reproduces De 2361.44 s on the screenshot grain). Luminescence's default normalises 1/σ, so De may differ.</p>
+          <p class="note">Measurement error is added to the L and T measurements separately (Duller 2007), as in Analyst.</p>
+          <p class="note">With Monte Carlo off, De error = half the range from projecting Ln/Tn ± error onto the fitted curve. Incorporate error adds the average deviation (Duller 2007 eq. 7).</p>
           <div class="row" style="margin:0">
             <button type="submit" class="btn primary" id="runBtn">Calculate De</button>
+            <button type="button" class="btn" id="optReset">Reset to defaults</button>
+            <progress id="runProg" max="1" value="0" hidden></progress>
             <span class="note" id="runStatus"></span>
           </div>
         </form>
@@ -129,6 +184,16 @@ if ($meta === null || $inspect === null) {
           <div class="plotbox"><div id="dWHist" class="plot"></div></div>
           <div class="plotbox"><div id="dRadial" class="plot"></div></div>
         </div>
+        <div class="sardetail" id="dsar">
+          <div>
+            <h3>Lx/Tx table <span class="note" id="lxtxNote"></span></h3>
+            <div class="tablewrap"><table id="lxtx"></table></div>
+          </div>
+          <div>
+            <h3>Curve fit result</h3>
+            <div class="card" id="fitBox"><p class="note">Shown when a unit is selected.</p></div>
+          </div>
+        </div>
         <p class="note">Histogram · Weighted histogram: dashed = selected unit. Radial plot: only accepted De shown; the arc scale is De (s). Read a De by extending the line from the origin (left 0) through the point to the arc on the right. Inside the grey band (±2) a point equals the central value within its own error.</p>
         <div class="lower">
           <div id="dmap">
@@ -146,6 +211,7 @@ if ($meta === null || $inspect === null) {
             <p class="note" id="failedNote"></p>
             <h3 id="dqc">QC of the selected unit</h3>
             <div class="tablewrap"><table id="qc"></table></div>
+            <p class="note" id="optNote"></p>
           </div>
         </div>
       </div>

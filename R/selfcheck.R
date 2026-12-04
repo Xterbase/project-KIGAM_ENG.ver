@@ -56,6 +56,82 @@ stopifnot("curve data" = length(curve$x) == length(curve$y) && length(curve$x) >
 cat("[OK] single-aliquot baseline\n")
 
 # ------------------------------------------------------------
+# 1b. Analyst-style SAR options (fit, Acceptance criteria, error calculation)
+#     Default options = the baseline above. Pins that each option actually changes values, and the formulas.
+# ------------------------------------------------------------
+sar_opt <- function(o, pos = 1:24) run_sar_analysis(fixture, pos, "1:2", "900:1000", options = o)
+
+stopifnot(
+  "default options recorded" = identical(sar$options, .sar_options()),
+  "default De error = Monte Carlo" = all(sar$de_error == sar$de_error_mc, na.rm = TRUE)
+)
+
+lin <- sar_opt(list(fit_method = "LIN"), pos = 1)
+stopifnot(
+  "LIN fit recorded" = all(lin$fit == "LIN"),
+  "LIN changes De" = abs(lin$de[1] - sar$de[1]) > 1
+)
+
+# A criterion turned off (null/NA) rejects nothing: POSITION 22 fails on recycling ratio only
+off <- sar_opt(list(recycling_ratio = NULL), pos = 22)
+stopifnot(
+  "recycling off -> POSITION 22 passes" = off$rc_status == "OK",
+  "criterion off recorded as NA" = is.na(off$options$recycling_ratio)
+)
+
+# Measurement error: Lx/Tx relative error^2 = counting error^2 + 2*ME^2 (Duller 2007, added to L and T separately)
+d0 <- get_dose_response(fixture, 1, "1:2", "900:1000")
+d1 <- get_dose_response(fixture, 1, "1:2", "900:1000", options = list(measurement_error = 2.5))
+rel0 <- d0$points$lxtx_error / d0$points$lxtx
+rel1 <- d1$points$lxtx_error / d1$points$lxtx
+stopifnot("measurement error 2.5% formula" = all(abs(rel1^2 - (rel0^2 + 2 * 0.025^2)) < 1e-6))
+
+# Detail (③ Lx/Tx table, ④ fit): De equals the table, fit coefficients exist, background is scaled to the signal channel count
+stopifnot(
+  "detail De = table" = abs(d0$de - sar$de[1]) < 1e-9 && abs(d0$de_error - sar$de_error[1]) < 1e-9,
+  "Lx/Tx = (Signal-BG)/(Test-TestBG)" = all(abs(d0$points$lxtx -
+    (d0$points$signal - d0$points$bg) / (d0$points$test_signal - d0$points$test_bg)) < 1e-6),
+  "EXP coefficients a, b, c" = identical(d0$fit_detail$params$name, c("a", "b", "c")),
+  "fitted curve at De is Ln/Tn" = abs(approx(d0$curve_x, d0$curve_y, d0$de)$y - d0$points$lxtx[1]) < 0.01,
+  "recycling ratio R5/R1" = d0$recycling$label == "R5/R1" && abs(d0$recycling$ratio - 1.0501) < 1e-3
+)
+
+# Monte Carlo off (Analyst default): half the range from projecting Ln/Tn ± S onto the curve. Narrower without the fit error.
+ip <- get_dose_response(fixture, 1, "1:2", "900:1000", options = list(de_error = "interpolate"))
+ip0 <- get_dose_response(fixture, 1, "1:2", "900:1000", options = list(de_error = "interpolate", fit_error = FALSE))
+stopifnot(
+  "interpolated error = half the range" = abs(ip$de_error - (ip$de_error_upper - ip$de_error_lower) / 2) < 1e-9,
+  "interpolation keeps De" = abs(ip$de - sar$de[1]) < 1e-9,
+  "adding the fit error widens it" = ip$de_error > ip0$de_error,
+  "Palaeodose error uses the interpolated error too" = abs(ip$qc$value[ip$qc$criteria == "Palaeodose error"] - ip$de_error / ip$de) < 1e-9
+)
+
+# % of largest R, Tn 3 sigma, Prev. BG
+lg <- get_dose_response(fixture, 1, "1:2", "900:1000", options = list(recuperation_reference = "largest"))
+tn <- get_dose_response(fixture, 1, "1:2", "900:1000", options = list(tn_3sigma = TRUE))
+pb <- get_dose_response(fixture, 1, "1:2", "900:1000", options = list(use_prev_bg = TRUE))
+stopifnot(
+  "largest R = R4(2550 s)" = lg$recuperation_reference == "R4",
+  "largest R keeps the MC error" = abs(lg$de_error - d0$de_error) < 1e-9,
+  "Tn 3 sigma row" = abs(tn$qc$value[tn$qc$criteria == "Tn > 3 sigma BG"] -
+    (tn$points$test_signal[1] - tn$points$test_bg[1]) / sqrt(tn$points$test_bg[1])) < 1e-6,
+  "Prev. BG: Tx background = Lx background" = all(abs(pb$points$test_bg - pb$points$bg) < 1e-9)
+)
+
+# 1/σ²-weighted (Analyst-style) fit: computed for each equation, and the Monte Carlo error comes from this fit
+for (m in c("LIN", "QDR", "EXP", "EXP+LIN", "EXP+EXP")) {
+  aw <- get_dose_response(fixture, 1, "1:2", "900:1000", options = list(fit_method = m, fit_weighting = "analyst", n_mc = 20))
+  stopifnot("1/σ² fit De" = is.finite(aw$de) && aw$de > 1000 && aw$de < 2500,
+            "1/σ² fit MC error" = is.finite(aw$de_error) && aw$de_error > 0,
+            "fitted curve at De is Ln/Tn (1/σ²)" = abs(approx(aw$curve_x, aw$curve_y, aw$de)$y - aw$points$lxtx[1]) / aw$points$lxtx[1] < 0.01)
+}
+
+expect_error(.sar_options(list(fit_method = "GOK")), "must be one of")
+expect_error(.sar_options(list(nope = 1)), "Unknown SAR option")
+
+cat("[OK] SAR options\n")
+
+# ------------------------------------------------------------
 # 2. single-grain files: A (per grain) and B (per disc, convert_SG2MG)
 #    The integral 6:10 is the range after the laser turns on (the first 5 channels are laser-off).
 # ------------------------------------------------------------
@@ -127,6 +203,28 @@ for (case in sg_cases) {
   cat("[OK]", case$file, "A/B\n")
 }
 
+# Reproduce the Analyst screenshot (bin.BIN disc 1 grain 70, integrals 6:10 / 81:100, measurement error 2.5%,
+# Linear, repeated points unused): Analyst values Natural Lx/Tx 3.508 ± 0.126, BG 82.0, De 2361.44 s, reduced chi^2 46.44, b error 2.44e-5.
+# The 1/σ²-weighted fit reproduces them (with Luminescence weighting De is ~2575 s).
+f <- file.path(here, "..", "test_data", "bin.BIN")
+if (file.exists(f)) {
+  an <- get_dose_response(f, 1, "6:10", "81:100", grain = 70, mode = "single_grain",
+                          options = list(fit_method = "LIN", fit_weighting = "analyst", include_repeated = FALSE,
+                                         measurement_error = 2.5, de_error = "interpolate"))
+  b_row <- an$fit_detail$params[an$fit_detail$params$name == "b", ]
+  stopifnot(
+    "Analyst Natural 3.508 ± 0.126" = abs(an$points$lxtx[1] - 3.508) < 5e-4 && abs(an$points$lxtx_error[1] - 0.126) < 5e-4,
+    "Analyst BG 82.0" = abs(an$points$bg[1] - 82.0) < 0.05,
+    "Analyst De 2361.44" = abs(an$de - 2361.44) < 0.5,
+    "Analyst Reduced chi^2 46.44" = abs(an$fit_detail$reduced_chi2 - 46.44) < 0.2,
+    "Analyst b 1.48e-3 ± 2.44e-5" = abs(b_row$estimate - 1.48e-3) < 1e-5 && abs(b_row$std_error - 2.44e-5) < 1e-7,
+    "repeated points excluded from the fit" = identical(an$points$used[an$points$repeated], c(FALSE, FALSE))
+  )
+  cat("[OK] Analyst screenshot reproduced\n")
+} else {
+  cat("[SKIP] Analyst screenshot reproduction (no bin.BIN)\n")
+}
+
 # ------------------------------------------------------------
 # 3. ⑤ Age model: the rules must match model_recommend.py's regression baseline.
 #    CA1 (n=62): OD 34.7%, symmetric, ΔBIC 95.5 -> FMM (k=3) / BT998 (n=25): OD 8.0% -> CAM
@@ -196,6 +294,21 @@ stopifnot(
   "positions array" = length(r$result$positions) == 24
 )
 
+# For large files: write the record table as one file per disc and only a summary in the result (so PHP never decodes a 70 MB JSON)
+rdir <- file.path(tmp, "records")
+r <- call_run("inspect", list(path = fixture, records_dir = rdir))
+parts <- lapply(list.files(rdir, "\\.json$", full.names = TRUE), fromJSON)
+stopifnot(
+  "inspect(records_dir) succeeds" = r$ok && r$status == 0,
+  "no records in the result" = is.null(r$result$records),
+  "record count summary" = r$result$n_records == nrow(CWOSL.SAR.Data@METADATA),
+  "24 per-disc files" = length(parts) == 24,
+  "per-disc files add up to all" = sum(vapply(parts, nrow, 0L)) == nrow(CWOSL.SAR.Data@METADATA),
+  "each disc file holds one disc" = all(vapply(parts, function(d) length(unique(d$position)) == 1, TRUE)),
+  "OSL channel count" = r$result$n_channels == max(CWOSL.SAR.Data@METADATA$NPOINTS[CWOSL.SAR.Data@METADATA$LTYPE != "TL"]),
+  "field list" = "irr_time" %in% unlist(r$result$record_fields)
+)
+
 r <- call_run("curve", list(path = fixture, position = 1, record_index = 2))
 stopifnot("curve data" = r$ok && length(r$result$x) == length(r$result$y) && length(r$result$x) > 1)
 
@@ -217,6 +330,17 @@ stopifnot(
   "points table" = length(r$result$points) >= 5,
   "curve data" = length(r$result$curve_x) == 100
 )
+
+# Options mean the same over JSON: null = criterion off, every option used is kept in the result
+r <- call_run("sar", list(path = fixture, positions = 22, signal_integral = "1:2", background_integral = "900:1000",
+                          options = list(recycling_ratio = NA, fit_method = "EXP")))
+stopifnot(
+  "JSON null turns the criterion off" = r$ok && r$result$units[[1]]$rc_status == "OK",
+  "options recorded" = is.null(r$result$options$recycling_ratio) && r$result$options$testdose_error == 10
+)
+r <- call_run("sar", list(path = fixture, positions = 1, signal_integral = "1:2", background_integral = "900:1000",
+                          options = list(fit_method = "nope")))
+stopifnot("invalid option fails" = !r$ok && grepl("fit_method", r$error))
 
 sel <- list(list(position = 1, grain = NA, auto = "reject", final = "accept"))
 r <- call_run("age_model", list(de = ca1[[1]], de_error = ca1[[2]], sigmab = 0.15, selection = sel))
