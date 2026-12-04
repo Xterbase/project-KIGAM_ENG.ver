@@ -123,8 +123,11 @@ signatures:
   - The dose-response `curve_x/curve_y` evaluate Luminescence's `Formula`, whose
     coefficients are rounded to 3 significant digits — display only (~0.03% off at De);
     De itself comes from the unrounded fit.
-  - `inspect` returns every record row (~240 KB for 882 records). A full single-grain file
-    (~86,000 records) would be ~24 MB — paginate or filter before that reaches a browser.
+  - `inspect` with `records_dir` (set by `index.php`) splits the record table into
+    `records/{position}.json` and returns only `n_records`, `n_channels`, `record_fields`;
+    `api.php` `records` sends one disc's file as is. A single-grain BINX (57,600 records) gives
+    a ~70 MB table, and decoding that in PHP needs ~700 MB — past the default 128 MB
+    `memory_limit`, which blanked the page (2026-12-04). Never make PHP decode the whole table.
 - **R bridge — decided (2026-09-24): PHP calls `Rscript` per request (approach A).** The
   server runs nginx + Apache + PHP; SSH is the admin channel only, not the request path.
   Request flow: browser → nginx → Apache → PHP → `Rscript R/run.R` → `R/Analysis.R`.
@@ -142,7 +145,9 @@ signatures:
     If SAR exceeds PHP's execution limit, run it as a background job with progress.
 - **Execution model.** SAR runs serially per unit (POSITION, or POSITION + GRAIN);
   `run_sar_analysis(progress_file=)` rewrites `{"done", "total"}` JSON atomically after each
-  unit, for the web layer's progress bar. At single-grain scale (thousands of
+  unit, for the web layer's progress bar. The web layer runs SAR as a background job
+  (`php/bridge.php` `start_r_job` / `r_job_status`; `api.php` `sar_start` / `sar_status`,
+  polled every 2 s), so no web timeout applies. At single-grain scale (thousands of
   grains) the runtime is unmeasured on the server; if it is minutes, the web layer needs
   background jobs with progress. Local trial: ~0.04–0.06 s per grain SAR, so ~4,800 grains
   ≈ 3–5 min serial — above PHP's default 30 s limit.
@@ -196,7 +201,7 @@ Streamlit UI no longer run (they call removed R functions).
 R/Analysis.R                     entry point: library() + sources the stage files  ← the focus now
 R/01_load.R                      ① path → Risoe.BINfileData; file cache
 R/02_signal.R                    ② POSITION → RLum.Analysis records, curve plots
-R/03_sar.R                       ③ RLum.Analysis + integrals → De table + QC
+R/03_sar.R                       ③ RLum.Analysis + integrals + SAR options (fit, criteria, error; Analyst-style) → De table + QC + Lx/Tx/fit detail
 R/04_distribution.R              ④ De table → OD, skewness, FMM BIC, radial/abanico
 R/05_models.R                    ⑤ De table → rule recommendation → CAM/MAM/FMM dose (run_age_model)
                                  ⑥ dose rate & age: not written (dose rate pending)

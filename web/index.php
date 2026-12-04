@@ -33,7 +33,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $path = $dir . '/raw/input.' . $ext;
             move_uploaded_file($f['tmp_name'], $path);
 
-            $r = run_r('inspect', ['path' => $path], $dir, 'inspect.json');
+            // The record table is received as one file per disc (records/{position}.json). A single-grain BINX has tens of
+            // thousands of records; as one JSON (~70 MB) PHP exceeds memory_limit (default 128 MB) decoding it and the page goes blank.
+            $r = run_r('inspect', ['path' => $path, 'records_dir' => $dir . '/records'], $dir, 'inspect.json');
             $x = $r['result'] ?? [];
             file_put_contents($dir . '/meta.json', json_encode([
                 'original_name' => $f['name'],
@@ -44,7 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'single_grain' => $x['single_grain'] ?? null,
                 'n_positions' => $x['n_positions'] ?? null,
                 'n_grains' => isset($x['grains']) ? count($x['grains']) : null,
-                'n_records' => isset($x['records']) ? count($x['records']) : null,
+                'n_records' => $x['n_records'] ?? (isset($x['records']) ? count($x['records']) : null),
                 'record_types' => $x['record_types'] ?? null,
                 'header' => $x['header'] ?? null,
             ], JSON_UNESCAPED_UNICODE));

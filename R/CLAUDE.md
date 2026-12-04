@@ -40,3 +40,22 @@ distribution. Validation and error messages live in R and surface as exceptions.
   `NPOINTS` instead. Single-grain laser files can start with laser-off channels (the local
   test files: channels 1–5 are background, signal starts at 6), so a fixed early-channel
   default integrates no signal and every grain fails QC.
+- **SAR options (`options=`) follow Analyst, but the default stays Luminescence's.**
+  `.SAR_OPTION_DEFAULTS` in `03_sar.R` reproduces the pre-option results exactly (the
+  baseline asserts it); every option is validated by `.sar_options()` and stamped on the
+  results as `options`. Things that are not obvious:
+  - Measurement error maps to `sig0 = sqrt(2) * ME / 100` (Duller 2007 adds it to L and T
+    separately). Reproduces Analyst's Lx/Tx errors.
+  - `fit_weighting = "analyst"` refits with 1/σ² weights (`.analyst_fit`, minpack.lm),
+    because Luminescence normalises 1/σ weights and gives a different De (2575 vs 2361 s on
+    the reference grain). De comes from `.de_root` (grid scan + `uniroot`), not from
+    Luminescence; MC error refits from the best fit. A failed fit gives NA De and
+    `rc_status = "FAILED"`.
+  - Recomputed when De or its error changes: the "Palaeodose error" and "De > max. dose
+    point" rows. Added rows: "Tn > 3 sigma BG" (not in Luminescence 1.2.1; Poisson
+    assumption, unverified against Analyst).
+  - `use_prev_bg` and `recuperation_reference = "largest"` are implemented here, not in
+    Luminescence 1.2.1. The "largest" pre-run restores `.Random.seed`, or MC errors shift.
+  - The "average deviation" is Duller 2007 Eqn 7 and does **not** match Analyst's
+    "Average error in fit" (0.62 vs 0.25 on the reference grain); Analyst's formula is
+    unknown.

@@ -127,3 +127,84 @@ function run_r(string $action, array $args, string $work_dir, ?string $keep_as =
 
     return $result;
 }
+
+// ---- Long calculations (full SAR, ~3 min for a single-grain file) run in the background.
+// The web request starts R and returns at once, so PHP max_execution_time and nginx/Apache timeouts do not apply.
+// The page calls r_job_status() every few seconds for progress (run.R progress_file) and the result.
+//
+// Each job gets a new folder jobs/{name}-{random}/, and jobs/{name}.current holds its name.
+// Starting a new job stops and removes the previous one (separate folders, so a stopped R cannot overwrite the new result).
+
+function pid_alive(string $pid): bool
+{
+    if (!ctype_digit($pid)) {
+        return false;
+    }
+    exec('kill -0 ' . $pid . ' 2>/dev/null', $o, $st);
+    return $st === 0;
+}
+
+function r_job_dir(string $work_dir, string $name): ?string
+{
+    $cur = @file_get_contents($work_dir . '/jobs/' . $name . '.current');
+    return $cur !== false && preg_match('/^' . $name . '-[0-9a-f]{8}$/', $cur) ? $work_dir . '/jobs/' . $cur : null;
+}
+
+function start_r_job(string $action, array $args, string $work_dir, string $name): void
+{
+    $jobs = $work_dir . '/jobs';
+    if (!is_dir($jobs) && !@mkdir($jobs, 0775, true)) {
+        throw new RuntimeException('Could not create the job folder. Check that the web server account can write to outputs/.');
+    }
+    // stop and clean up the previous job
+    $old = r_job_dir($work_dir, $name);
+    if ($old !== null) {
+        $pid = trim((string) @file_get_contents($old . '/pid'));
+        if (pid_alive($pid)) {
+            exec('kill ' . $pid . ' 2>/dev/null');
+        }
+    }
+    foreach (glob($jobs . '/' . $name . '-*', GLOB_ONLYDIR) ?: [] as $d) {
+        array_map('unlink', glob($d . '/*') ?: []);
+        @rmdir($d);
+    }
+
+    $id = $name . '-' . bin2hex(random_bytes(4));
+    $job = $jobs . '/' . $id;
+    mkdir($job, 0775);
+    $args['progress_file'] = $job . '/progress.json';
+    file_put_contents($job . '/in.json', json_encode(['action' => $action, 'args' => $args], JSON_UNESCAPED_UNICODE));
+
+    // nohup + &: R keeps running after the web request ends. The only shell arguments are server-made paths.
+    $cmd = 'nohup ' . escapeshellarg(RSCRIPT) . ' ' . escapeshellarg(ROOT . '/R/run.R') . ' '
+        . escapeshellarg($job . '/in.json') . ' ' . escapeshellarg($job . '/out.json')
+        . ' > ' . escapeshellarg($job . '/log') . ' 2>&1 < /dev/null & echo $!';
+    file_put_contents($job . '/pid', trim((string) shell_exec($cmd)));
+    file_put_contents($jobs . '/' . $name . '.current', $id);
+}
+
+// Job state: none | running(done, total) | done(out.json path) | failed(error).
+// A finished result is copied into the sample folder as $keep_as (result record).
+function r_job_status(string $work_dir, string $name, ?string $keep_as = null): array
+{
+    $job = r_job_dir($work_dir, $name);
+    if ($job === null) {
+        return ['state' => 'none'];
+    }
+    $out = $job . '/out.json';
+    if (is_file($out)) {
+        if ($keep_as !== null && !is_file($job . '/kept')) {
+            copy($out, $work_dir . '/' . $keep_as);
+            touch($job . '/kept');
+        }
+        return ['state' => 'done', 'out' => $out];
+    }
+    $pid = trim((string) @file_get_contents($job . '/pid'));
+    if (pid_alive($pid)) {
+        $p = read_json($job . '/progress.json') ?? [];
+        return ['state' => 'running', 'done' => $p['done'] ?? 0, 'total' => $p['total'] ?? null];
+    }
+    // R ended without a result file (e.g. killed for lack of memory). Show the last lines of the log.
+    $log = array_slice(file($job . '/log', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [], -3);
+    return ['state' => 'failed', 'error' => 'R calculation ended without a result' . ($log ? ': ' . implode(' / ', $log) : ' (no log; possibly out of memory)')];
+}

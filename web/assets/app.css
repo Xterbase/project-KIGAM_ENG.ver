@@ -351,7 +351,28 @@ button.btn#accBtn:active, button.btn#rejBtn:active { box-shadow: 0 0 0 2px #000;
 button.btn.hit { animation: hit .35s ease-out; }
 @keyframes hit { from, 60% { box-shadow: 0 0 0 2px #000; } to { box-shadow: 0 0 0 2px transparent; } }
 
+/* SAR settings (Analyst's right-hand panel): three groups side by side */
+.sarset { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 4px 0 12px; }
+.sarset fieldset { margin: 0; padding: 12px 14px 14px; border: 0; border-radius: var(--radius-card); box-shadow: var(--hairline);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.sarset legend { padding: 0 4px; font-size: 12px; font-weight: 500; color: var(--slate-smoke); }
+.sarset label { font-size: 13px; flex-wrap: wrap; }
+.sarset label.sub { margin-left: 24px; }
+.sarset select { max-width: 100%; }
+.sarset .unit { display: inline-flex; align-items: center; gap: 4px; }
+.sarset .unit input { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.sarset input:disabled { opacity: .45; }
+/* SAR detail of the selected unit: Lx/Tx table + curve fit result */
+.sardetail { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; margin: 8px 0 12px; }
+.sardetail h3 { margin-top: 0; }
+#lxtx tr.off td { color: var(--slate-smoke); }
+#fitBox dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0; font-size: 13px; }
+#fitBox dt { color: var(--slate-smoke); }
+#fitBox dd { margin: 0; font-variant-numeric: tabular-nums; }
+#fitBox .eq { font-size: 13px; margin: 0 0 6px; }
+
 @media (max-width: 1100px) {
+  .sarset, .sardetail { grid-template-columns: 1fr; }
   .dash, .lower, .dash.expanded { grid-template-columns: 1fr; }
   .dash.expanded > .plotbox.big { grid-row: auto; }
 }
@@ -388,3 +409,9 @@ button.btn.hit { animation: hit .35s ease-out; }
 .chip { position: fixed; left: 20px; bottom: 20px; background: var(--forest-ink); color: var(--bone-white); border-radius: 9999px;
         padding: 6px 14px; font-size: 12px; font-weight: 500; display: none; }
 .chip.show { display: block; }
+
+/* Full SAR progress bar (next to the Calculate De button) */
+#runProg { width: 180px; height: 6px; appearance: none; border: 0; border-radius: 3px; background: var(--lichen); overflow: hidden; }
+#runProg::-webkit-progress-bar { background: var(--lichen); border-radius: 3px; }
+#runProg::-webkit-progress-value { background: var(--emerald); border-radius: 3px; }
+#runProg::-moz-progress-bar { background: var(--emerald); border-radius: 3px; }
