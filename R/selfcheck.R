@@ -131,6 +131,25 @@ expect_error(.sar_options(list(nope = 1)), "Unknown SAR option")
 
 cat("[OK] SAR options\n")
 
+# 1c. BIN disk cache (.<file name>.rds): the next request (new R process) reads the same object without parsing, and re-parses when the file changes
+# (the example object CWOSL.SAR.Data is in an old format that write_R2BIN refuses, so the package's own BINX is copied instead)
+binf <- file.path(tmp, "fixture.binx")
+invisible(file.copy(system.file("extdata", "BINfile_V8.binx", package = "Luminescence"), binf))
+rdsf <- file.path(tmp, ".fixture.binx.rds")
+b1 <- load_bin_data(binf)$bin_data
+rm(list = ls(.bin_cache, all.names = TRUE), envir = .bin_cache)   # clear the memory cache, as in a new process
+b2 <- load_bin_data(binf)$bin_data
+stopifnot(
+  "disk cache file created" = file.exists(rdsf),
+  "disk cache key = memory cache key" = identical(readRDS(rdsf)$key, .bin_cache_key(normalizePath(binf))),
+  "same object read from the disk cache" = identical(b1, b2)
+)
+saveRDS(list(key = "another file", data = "broken value"), rdsf)            # a different key is not used; the file is parsed again
+rm(list = ls(.bin_cache, all.names = TRUE), envir = .bin_cache)
+stopifnot("disk cache with a different key is ignored" = identical(load_bin_data(binf)$bin_data, b1),
+          "re-parsing refreshes the cache" = !identical(readRDS(rdsf)$key, "another file"))
+cat("[OK] BIN disk cache\n")
+
 # ------------------------------------------------------------
 # 2. single-grain files: A (per grain) and B (per disc, convert_SG2MG)
 #    The integral 6:10 is the range after the laser turns on (the first 5 channels are laser-off).

@@ -146,10 +146,25 @@ load_bin_data <- function(path) {
   # 5. Load a BIN file
   # ------------------------------------------------------------
   if (ext %in% c("bin", "binx")) {  # read_BIN2R also reads BINX
-    bin_data <- read_BIN2R(
-      file = normalized_path,
-      verbose = FALSE
-    )
+    # Disk cache: each web request is a new R process, so the memory cache above only helps within one request.
+    # The parsed result is saved next to the measurement file as a hidden .<file name>.rds together with the cache key (path+mtime+size)
+    # and reused by the next request (single-grain BINX: parse ~5 s -> readRDS ~0.1 s).
+    # A changed file has a different key and is parsed again; without write access or with a broken cache it works without the cache.
+    rds_path <- file.path(dirname(normalized_path), paste0(".", basename(normalized_path), ".rds"))
+    disk <- if (file.exists(rds_path)) tryCatch(readRDS(rds_path), error = function(e) NULL) else NULL
+
+    if (is.list(disk) && identical(disk$key, cache_key) && inherits(disk$data, "Risoe.BINfileData")) {
+      bin_data <- disk$data
+    } else {
+      bin_data <- read_BIN2R(
+        file = normalized_path,
+        verbose = FALSE
+      )
+      # write to a temp file and rename, so another request running at the same time (background SAR etc.) never reads a half-written file
+      tmp_rds <- paste0(rds_path, ".", Sys.getpid(), ".tmp")
+      ok <- tryCatch({ saveRDS(list(key = cache_key, data = bin_data), tmp_rds); TRUE }, error = function(e) FALSE)
+      if (ok) file.rename(tmp_rds, rds_path) else suppressWarnings(file.remove(tmp_rds))
+    }
 
     object_name <- "read_BIN2R_result"
   }
