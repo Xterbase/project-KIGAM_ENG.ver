@@ -53,9 +53,10 @@ if ($legacy_big) {
         <div class="sub"><ul><li><a href="#sigcurve">Signal curve</a></li><li><a href="#dresult">SAR analysis</a></li></ul></div></li>
       <li data-v="model"><a class="tab" href="#model"><span class="dot"></span>Age model</a></li>
     </ul>
-    <!-- Analysis settings card: always pinned under the top tab bar. The button drops the card down and slides below it. Every tab uses this one form. -->
+    <!-- Analysis settings card: always pinned under the top tab bar. Card and button are one body (.drawer), so pressing the button brings the card down with it. Every tab uses this one form. -->
     <div class="dock" id="dock">
-      <div class="dockbody" id="dockBody"><div class="dockclip"><div class="sheet">
+      <div class="drawer">
+      <div class="sheet" id="dockSheet">
         <form id="runForm">
           <div class="row">
             <label>Measurement mode <b id="modeVal"></b></label>
@@ -109,16 +110,10 @@ if ($legacy_big) {
             <p class="note">With Monte Carlo off, De error = half the range from projecting Ln/Tn ± error onto the fitted curve. Incorporate error adds the average deviation (Duller 2007 eq. 7).</p>
             <p class="note" id="runHint"></p>
           </div>
-          <div class="row" style="margin:0">
-            <button type="submit" class="btn primary" id="runBtn">Calculate De</button>
-            <button type="button" class="btn" id="optReset">Reset to defaults</button>
-            <progress id="runProg" max="1" value="0" hidden></progress>
-            <span class="note" id="runStatus"></span>
-          </div>
         </form>
-      </div></div></div>
-      <button type="button" class="handle" id="dockBtn" aria-expanded="false" aria-controls="dockBody">Analysis settings<span class="note" id="dockNote"></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></button>
-    </div>
+      </div>
+      <button type="button" class="handle" id="dockBtn" aria-expanded="false" aria-controls="dockSheet">Analysis settings<span class="note" id="dockNote"></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></button>
+    </div></div>
   </nav>
 
   <main class="panel">
@@ -154,7 +149,7 @@ if ($legacy_big) {
       <?php sample_table(list_samples(), $id); ?>
     </section>
 
-    <!-- Before De calculation only the curves show; after running it from the pinned settings card, the distribution results (distBody) appear below. -->
+    <!-- Before De calculation only the curves show; after it the distribution results (distBody) appear below. -->
     <section class="view" id="calc">
       <p class="axis">De calculation &amp; distribution</p>
       <h2>Signal curves</h2>
@@ -167,7 +162,14 @@ if ($legacy_big) {
       <div class="plotbox"><div id="curvePlot" class="plot tall"></div></div>
       <p class="note" id="curveInfo"></p>
 
-      <p class="note" id="calcHint">Run the De calculation from 'Analysis settings' at the top. Results appear below.</p>
+      <!-- The settings form (runForm) lives in the pinned card at the top; only the run buttons are here. -->
+      <div class="row" id="runRow">
+        <button type="submit" form="runForm" class="btn primary" id="runBtn">Calculate De</button>
+        <button type="button" class="btn" id="optReset">Reset to defaults</button>
+        <progress id="runProg" max="1" value="0" hidden></progress>
+        <span class="note" id="runStatus"></span>
+      </div>
+      <p class="note">Set the integrals and SAR settings in 'Analysis settings' at the top. Results appear below.</p>
 
       <div id="distBody" hidden>
         <h2 id="dresult">De distribution</h2>

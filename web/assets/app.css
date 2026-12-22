@@ -356,15 +356,15 @@ button.btn.hit { animation: hit .35s ease-out; }
 @keyframes hit { from, 60% { box-shadow: 0 0 0 2px #000; } to { box-shadow: 0 0 0 2px transparent; } }
 
 /* Analysis settings card (pinned): lives inside the tab bar (nav), so it stays right below it whatever the bar's height. Under the shortcut list (.sub, z 1).
-   It opens by grid 0fr → 1fr, so the button only moves down by the card's height, never sideways. */
-.dock { position: absolute; z-index: 0; top: 100%; left: 28px; right: 28px; pointer-events: none;
-  filter: drop-shadow(0 6px 12px rgba(0,0,0,.16)); }
-.dockbody { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .45s var(--ease), visibility .45s; }
-.dock.open .dockbody { grid-template-rows: 1fr; visibility: visible; }   /* visibility also takes the closed form out of Tab order */
-.dockclip { min-height: 0; overflow: hidden; }
-.sheet { margin-top: 12px; padding: 22px 24px 20px; background: var(--bone-white); border-radius: 12px; pointer-events: auto;
+   Card and button move as one body (.drawer): closed, all of it but the button (38px) sits up behind the tab bar; open, the whole body comes down.
+   .dock is a zero-height frame whose clip-path cuts only what is above the bar's lower edge (side and bottom shadows stay). */
+.dock { position: absolute; z-index: 0; top: 100%; left: 28px; right: 28px; height: 0; pointer-events: none; clip-path: inset(0 -28px -100vh -28px); }
+.drawer { padding-top: 12px; transform: translateY(calc(38px - 100%)); transition: transform .45s var(--ease); filter: drop-shadow(0 6px 12px rgba(0,0,0,.16)); }
+.dock.open .drawer { transform: none; }
+.dock:not(.open) .sheet { visibility: hidden; }   /* closed form is out of Tab order (hidden once it is up) */
+.sheet { padding: 22px 24px 20px; background: var(--bone-white); border-radius: 12px; pointer-events: auto; transition: visibility .45s;
   max-height: calc(100vh - var(--topbar-h) - 74px); overflow-y: auto; }   /* 74px: top gap 12 + button 38 + bottom space 24 */
-.sheet .notes { columns: 2; column-gap: 24px; margin-bottom: 12px; }
+.sheet .notes { columns: 2; column-gap: 24px; }
 .sheet .notes p { margin: 0 0 4px; break-inside: avoid; word-break: keep-all; }
 .sheet legend { background: var(--bone-white); }
 /* Button: left edge = the u of the Luminous logo. It narrows with the window so it never meets the shortcut list (screen centre). */
