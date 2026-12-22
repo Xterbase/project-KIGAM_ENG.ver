@@ -278,10 +278,6 @@ function go(id) {
   const v = TABS.includes(id) ? id : OLD[id] || target?.closest('.view')?.id || 'upload';
   const i = TABS.indexOf(v);
   tabItems.forEach((li, k) => { li.classList.toggle('on', k === i); li.classList.toggle('done', k !== i && (k === 0 || (k === 1 && !!run))); });
-  // Selection box: every tab above is collapsed, so top = i × (tab height + gap), height = tab + its expanded sub-items
-  const step = tabItems[0].querySelector('.tab').offsetHeight + 10;
-  $('pill').style.transform = `translateY(${i * step}px)`;
-  $('pill').style.height = (tabItems[0].querySelector('.tab').offsetHeight + tabItems[i].querySelector('.sub > ul').scrollHeight) + 'px';
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === v));
   document.querySelectorAll('.sub a').forEach(a => a.classList.toggle('cur', a.getAttribute('href') === '#' + id));
   if (v !== tab) {
@@ -289,7 +285,16 @@ function go(id) {
     requestAnimationFrame(() => document.querySelectorAll('#' + v + ' .plot').forEach(p => { if (window.Plotly && p.data) Plotly.Plots.resize(p); }));
     if (v === 'calc' && run) drawRadial(U()[sel]);   // the radial plot must recompute its arcs for the area size
   }
-  if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  placePill();
+  // 'SAR analysis' (#dresult) is hidden until De is calculated, so go to the Calculate De button instead.
+  if (target) (target.offsetParent ? target : $('runBtn')).scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+// Selection box: match the position and width of the selected tab
+function placePill() {
+  const li = tabItems[TABS.indexOf(tab)] ?? tabItems.find(x => x.classList.contains('on'));
+  if (!li) return;
+  $('pill').style.transform = `translateX(${li.offsetLeft}px)`;
+  $('pill').style.width = li.offsetWidth + 'px';
 }
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 
@@ -848,4 +853,5 @@ document.fonts.ready.then(() => go(location.hash.slice(1)));   // the font swap 
 let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => {
   document.querySelectorAll('.plot').forEach(gd => { if (gd.data) { squareH(gd); Plotly.relayout(gd, { ...legendLayout(gd), autosize: true }); } });   // when the width changes, recompute the square height and the legend position
   if (run && tab === 'calc') drawRadial(U()[sel]);
+  placePill();   // crossing the narrow-screen breakpoint changes the tab padding
 }, 150); });
