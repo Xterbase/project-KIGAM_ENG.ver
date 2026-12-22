@@ -286,8 +286,8 @@ function go(id) {
     if (v === 'calc' && run) select(sel);   // a run started on another tab drew these while hidden (width 0), so redraw at the visible size
   }
   placePill();
-  // 'SAR analysis' (#dresult) is hidden until De is calculated, so open the settings card, which holds the Calculate De button.
-  if (target) { if (target.offsetParent) target.scrollIntoView({ behavior: 'smooth', block: 'start' }); else setDock(true); }
+  // 'SAR analysis' (#dresult) is hidden until De is calculated, so go to the Calculate De button instead.
+  if (target) { if (target.offsetParent) target.scrollIntoView({ behavior: 'smooth', block: 'start' }); else $('runRow').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
 }
 // Selection box: match the position and width of the selected tab
 function placePill() {
@@ -475,7 +475,7 @@ function optSummary(o) {
     o.exceed_max_regpoint ? 'De > largest regen. dose rejected' : 'De > largest regen. dose allowed'].join(' · ');
 }
 document.querySelectorAll('#sarset input, #sarset select').forEach(e => e.addEventListener('change', () => { syncOpts(); markStale(); }));
-$('optReset').onclick = () => { writeOpts(OPT_DEFAULT); markStale(); };
+$('optReset').onclick = () => { writeOpts(OPT_DEFAULT); markStale(); $('runStatus').textContent = 'SAR settings reset to defaults (integrals unchanged).'; };
 syncOpts();
 selPos.onchange = fillGrains; selGrain.onchange = fillRecs; selRec.onchange = showSignal;
 ['sig1', 'sig2', 'bg1', 'bg2'].forEach((id, k, ids) => {
@@ -510,12 +510,20 @@ function refreshAge() {
   }, 600);
 }
 
+// With an empty or out-of-range field the browser's message would be inside the closed card, so open the card first, then point at the field.
+$('runBtn').onclick = e => {
+  if ($('runForm').checkValidity()) return;
+  e.preventDefault(); setDock(true);
+  $('runStatus').textContent = 'Check the values in Analysis settings.';
+  setTimeout(() => $('runForm').reportValidity(), 480);
+};
 $('runForm').onsubmit = async e => {
   e.preventDefault();
   const sig = rangeVal('sig'), bg = rangeVal('bg'), mode = MODE, opt = readOpts();
   const bad = [parseRange(sig), parseRange(bg)].some(r => !r || r[0] < 1 || r[1] > NCH || r[0] > r[1]);
-  if (bad) { $('runStatus').textContent = `Integrals must lie within 1–${NCH}, with start not greater than end.`; return; }
+  if (bad) { setDock(true); $('runStatus').textContent = `Integrals must lie within 1–${NCH}, with start not greater than end.`; return; }
 
+  setDock(false);   // progress shows next to Calculate De and on the card button
   $('runBtn').disabled = true;
   clearTimeout(ageTimer); ageToken++;   // drop model calculations still pending from verdict changes on the previous result
   const t0 = Date.now(), prog = { done: 0, total: null };
@@ -536,9 +544,8 @@ $('runForm').onsubmit = async e => {
     run.secs = ((Date.now() - t0) / 1000).toFixed(1);
     $('runStatus').textContent = `Done · ${s.result.n_success}/${s.result.n_requested} analysed, ${dec.filter(Boolean).length} passed QC · ${run.secs} s`;
     renderRun();
-    setDock(false);
-    // A run started on the age-model tab stays there so the new model result is seen at once; otherwise go to the De distribution.
-    if (tab !== 'model') { history.pushState(null, '', '#dresult'); go('dresult'); }
+    // If the user moved to another tab meanwhile, stay there.
+    if (tab === 'calc') $('dresult').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (err) {
     $('runStatus').textContent = 'De calculation failed: ' + err.message;
   } finally { clearInterval(tick); $('runBtn').disabled = false; $('runProg').hidden = true; markStale(); }
@@ -566,7 +573,7 @@ const AUTO = u => u.rc_status === 'OK' && u.de != null;   // automatic verdict: 
 
 function renderRun() {
   renderContext(); markStale();
-  $('distBody').hidden = false; $('calcHint').hidden = true;
+  $('distBody').hidden = false;
   go(tab);   // refresh the done marks in the tab list
   const md = $('mapDisc'); md.replaceChildren();
   if (run.mode === 'single_grain') [...new Set(U().map(u => u.position))].forEach(p => md.append(new Option('Disc ' + p, p)));

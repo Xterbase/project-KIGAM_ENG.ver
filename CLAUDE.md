@@ -163,10 +163,10 @@ signatures:
   Since 2026-09-30 the De step and its distribution share one tab ("De calculation & distribution"; results
   appear below the "Calculate De" button). The measurement mode is not a UI choice: it follows the
   file (`single_grain`), so summing a single-grain file per disc is available in R only.
-  Since 2026-12-22 the analysis settings (integrals, fit, error, criteria, the "Calculate De" button) live
-  in one "Analysis settings" card pinned under the top tab bar and reachable from every tab (`.dock`
-  inside `nav`); its button also shows run progress and "Changed · recalculate". A run started on the
-  age-model tab stays there; from the other tabs it moves to the De results.
+  Since 2026-12-22 the analysis settings (integrals, fit, error, criteria) live in one "Analysis settings"
+  card pinned under the top tab bar and reachable from every tab (`.dock` inside `nav`; card and
+  button slide as one `.drawer`); its button also shows run progress and "Changed · recalculate". The
+  "Calculate De" and "Reset to defaults" buttons stay under the signal curve (`form="runForm"`).
   Each unit gets a final Accept/Reject that starts from the automatic QC verdict and can be
   flipped by hand (Analyst-style, advancing to the next unit); the age model uses the final
   Accepts, and `age_model.json` stores every unit's `auto`/`final` under `selection`.
