@@ -18,6 +18,7 @@
 }
 
 :root {
+  color-scheme: only light;
   --forest-ink: #111;      /* text, icons, curves: black (name kept from the style reference's Forest Ink, originally #09352e) */
   --bone-white: #ffffff;   /* card surface */
   --sage-paper: #e0e0e0;   /* canvas */
