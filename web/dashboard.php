@@ -29,6 +29,7 @@ if ($legacy_big) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="only light">
 <title><?= $meta ? h($meta['original_name']) . ' · ' : '' ?>Luminous</title>
 <link rel="stylesheet" href="assets/app.css">
 </head>
@@ -52,6 +53,72 @@ if ($legacy_big) {
         <div class="sub"><ul><li><a href="#sigcurve">Signal curve</a></li><li><a href="#dresult">SAR analysis</a></li></ul></div></li>
       <li data-v="model"><a class="tab" href="#model"><span class="dot"></span>Age model</a></li>
     </ul>
+    <!-- Analysis settings card: always pinned under the top tab bar. The button drops the card down and slides below it. Every tab uses this one form. -->
+    <div class="dock" id="dock">
+      <div class="dockbody" id="dockBody"><div class="dockclip"><div class="sheet">
+        <form id="runForm">
+          <div class="row">
+            <label>Measurement mode <b id="modeVal"></b></label>
+            <!-- Integral = start channel : end channel. The ':' is fixed; only the two numbers are typed. -->
+            <label>Signal integral <span class="range"><input type="number" id="sig1" min="1" placeholder="6" required><i>:</i><input type="number" id="sig2" min="1" placeholder="10" required></span></label>
+            <label>Background integral <span class="range"><input type="number" id="bg1" min="1" placeholder="81" required><i>:</i><input type="number" id="bg2" min="1" placeholder="100" required></span></label>
+          </div>
+          <!-- Analyst SAR screen's right-hand panel (Parameters · Error Calculations · Acceptance Criteria) and Curve Fitting menu.
+               Values go as is to R (run.R options), which recalculates De and the Accept/Reject verdicts. Defaults = Luminescence defaults. -->
+          <div class="sarset" id="sarset">
+            <fieldset>
+              <legend>Curve fitting</legend>
+              <label>Fit <select id="optFit">
+                <option value="LIN">Linear · y = a + bx</option>
+                <option value="QDR">Quadratic · y = a + bx + cx²</option>
+                <option value="EXP" selected>Exponential · y = a(1 − e^(−(x+c)/b))</option>
+                <option value="EXP+LIN">Exponential + linear</option>
+                <option value="EXP+EXP">Sum of two exponentials</option>
+              </select></label>
+              <label>Weighting <select id="optWeight">
+                <option value="luminescence" selected>Luminescence (1/σ normalised)</option>
+                <option value="analyst">Analyst (1/σ², chi-square minimisation)</option>
+              </select></label>
+              <label class="chk"><input type="checkbox" id="optOrigin">Force growth curve through origin</label>
+              <label class="chk"><input type="checkbox" id="optRepeated" checked>Use recycled points for fitting</label>
+              <label class="chk"><input type="checkbox" id="optPrevBg">Use prev. BG for test dose</label>
+            </fieldset>
+            <fieldset>
+              <legend>Error calculation</legend>
+              <label>Measurement error <span class="unit"><input type="number" id="optMeasErr" min="0" max="50" step="0.1" value="0">%</span></label>
+              <label class="chk"><input type="radio" name="optDeErr" value="mc" checked>Monte Carlo <span class="unit"><input type="number" id="optNmc" min="10" max="10000" step="10" value="100">runs</span></label>
+              <label class="chk"><input type="radio" name="optDeErr" value="interpolate">Project Ln/Tn ± error onto the curve (Analyst default)</label>
+              <label class="chk indent"><input type="checkbox" id="optFitErr" checked>Incorporate error on curve fitting</label>
+            </fieldset>
+            <fieldset>
+              <legend>Acceptance criteria</legend>
+              <label class="chk"><input type="checkbox" id="optUseErr">Use errors when applying criteria</label>
+              <label class="chk crit"><input type="checkbox" id="onRecycling" checked>Recycling ratio limit <span class="unit"><input type="number" id="optRecycling" min="0" step="0.5" value="10">%</span></label>
+              <label class="chk crit"><input type="checkbox" id="onTestdose" checked>Max test dose error <span class="unit"><input type="number" id="optTestdose" min="0" step="0.5" value="10">%</span></label>
+              <label class="chk crit"><input type="checkbox" id="onPalaeo" checked>Max palaeodose error <span class="unit"><input type="number" id="optPalaeo" min="0" step="0.5" value="10">%</span></label>
+              <label class="chk crit"><input type="checkbox" id="onRecup" checked>Max recup. <select id="optRecupRef"><option value="natural">% of N</option><option value="largest">% of largest R</option></select>
+                <span class="unit"><input type="number" id="optRecup" min="0" step="0.5" value="10">%</span></label>
+              <label class="chk"><input type="checkbox" id="optTn3">Tn signal more than 3 sigma above BG</label>
+              <label class="chk"><input type="checkbox" id="optExceed" checked>Reject if De exceeds the largest regeneration dose</label>
+            </fieldset>
+          </div>
+          <div class="notes">
+            <p class="note">Change settings and press Calculate De to recalculate every unit and redo Accept/Reject.</p>
+            <p class="note">Weighting: Analyst fits with 1/σ² (reproduces De 2361.44 s on the screenshot grain). Luminescence's default normalises 1/σ, so De may differ.</p>
+            <p class="note">Measurement error is added to the L and T measurements separately (Duller 2007), as in Analyst.</p>
+            <p class="note">With Monte Carlo off, De error = half the range from projecting Ln/Tn ± error onto the fitted curve. Incorporate error adds the average deviation (Duller 2007 eq. 7).</p>
+            <p class="note" id="runHint"></p>
+          </div>
+          <div class="row" style="margin:0">
+            <button type="submit" class="btn primary" id="runBtn">Calculate De</button>
+            <button type="button" class="btn" id="optReset">Reset to defaults</button>
+            <progress id="runProg" max="1" value="0" hidden></progress>
+            <span class="note" id="runStatus"></span>
+          </div>
+        </form>
+      </div></div></div>
+      <button type="button" class="handle" id="dockBtn" aria-expanded="false" aria-controls="dockBody">Analysis settings<span class="note" id="dockNote"></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></button>
+    </div>
   </nav>
 
   <main class="panel">
@@ -87,10 +154,10 @@ if ($legacy_big) {
       <?php sample_table(list_samples(), $id); ?>
     </section>
 
-    <!-- Before De calculation only the curves and analysis settings show; after it the distribution results (distBody) appear below. -->
+    <!-- Before De calculation only the curves show; after running it from the pinned settings card, the distribution results (distBody) appear below. -->
     <section class="view" id="calc">
       <p class="axis">De calculation &amp; distribution</p>
-      <h2>Signal curves and analysis settings</h2>
+      <h2>Signal curves</h2>
       <div class="row" id="sigcurve">
         <label>Disc <select id="selPos"></select></label>
         <label id="grainLabel">Grain <select id="selGrain"></select></label>
@@ -100,67 +167,7 @@ if ($legacy_big) {
       <div class="plotbox"><div id="curvePlot" class="plot tall"></div></div>
       <p class="note" id="curveInfo"></p>
 
-      <h3 id="sigrun">Analysis settings</h3>
-      <div class="card">
-        <form id="runForm">
-          <div class="row">
-            <label>Measurement mode <b id="modeVal"></b></label>
-            <!-- Integral = start channel : end channel. The ':' is fixed; only the two numbers are typed. -->
-            <label>Signal integral <span class="range"><input type="number" id="sig1" min="1" placeholder="6" required><i>:</i><input type="number" id="sig2" min="1" placeholder="10" required></span></label>
-            <label>Background integral <span class="range"><input type="number" id="bg1" min="1" placeholder="81" required><i>:</i><input type="number" id="bg2" min="1" placeholder="100" required></span></label>
-          </div>
-          <!-- Analyst SAR screen's right-hand panel (Parameters · Error Calculations · Acceptance Criteria) and Curve Fitting menu.
-               Values go as is to R (run.R options), which recalculates De and the Accept/Reject verdicts. Defaults = Luminescence defaults. -->
-          <div class="sarset" id="sarset">
-            <fieldset>
-              <legend>Curve fitting</legend>
-              <label>Fit <select id="optFit">
-                <option value="LIN">Linear · y = a + bx</option>
-                <option value="QDR">Quadratic · y = a + bx + cx²</option>
-                <option value="EXP" selected>Exponential · y = a(1 − e^(−(x+c)/b))</option>
-                <option value="EXP+LIN">Exponential + linear</option>
-                <option value="EXP+EXP">Sum of two exponentials</option>
-              </select></label>
-              <label>Weighting <select id="optWeight">
-                <option value="luminescence" selected>Luminescence (1/σ normalised)</option>
-                <option value="analyst">Analyst (1/σ², chi-square minimisation)</option>
-              </select></label>
-              <label class="chk"><input type="checkbox" id="optOrigin">Force growth curve through origin</label>
-              <label class="chk"><input type="checkbox" id="optRepeated" checked>Use recycled points for fitting</label>
-              <label class="chk"><input type="checkbox" id="optPrevBg">Use prev. BG for test dose</label>
-            </fieldset>
-            <fieldset>
-              <legend>Error calculation</legend>
-              <label>Measurement error <span class="unit"><input type="number" id="optMeasErr" min="0" max="50" step="0.1" value="0">%</span></label>
-              <label class="chk"><input type="radio" name="optDeErr" value="mc" checked>Monte Carlo <span class="unit"><input type="number" id="optNmc" min="10" max="10000" step="10" value="100">runs</span></label>
-              <label class="chk"><input type="radio" name="optDeErr" value="interpolate">Project Ln/Tn ± error onto the curve (Analyst default)</label>
-              <label class="chk sub"><input type="checkbox" id="optFitErr" checked>Incorporate error on curve fitting</label>
-            </fieldset>
-            <fieldset>
-              <legend>Acceptance criteria</legend>
-              <label class="chk"><input type="checkbox" id="optUseErr">Use errors when applying criteria</label>
-              <label class="chk crit"><input type="checkbox" id="onRecycling" checked>Recycling ratio limit <span class="unit"><input type="number" id="optRecycling" min="0" step="0.5" value="10">%</span></label>
-              <label class="chk crit"><input type="checkbox" id="onTestdose" checked>Max test dose error <span class="unit"><input type="number" id="optTestdose" min="0" step="0.5" value="10">%</span></label>
-              <label class="chk crit"><input type="checkbox" id="onPalaeo" checked>Max palaeodose error <span class="unit"><input type="number" id="optPalaeo" min="0" step="0.5" value="10">%</span></label>
-              <label class="chk crit"><input type="checkbox" id="onRecup" checked>Max recup. <select id="optRecupRef"><option value="natural">% of N</option><option value="largest">% of largest R</option></select>
-                <span class="unit"><input type="number" id="optRecup" min="0" step="0.5" value="10">%</span></label>
-              <label class="chk"><input type="checkbox" id="optTn3">Tn signal more than 3 sigma above BG</label>
-              <label class="chk"><input type="checkbox" id="optExceed" checked>Reject if De exceeds the largest regeneration dose</label>
-            </fieldset>
-          </div>
-          <p class="note">Change settings and press Calculate De to recalculate every unit and redo Accept/Reject.</p>
-          <p class="note">Weighting: Analyst fits with 1/σ² (reproduces De 2361.44 s on the screenshot grain). Luminescence's default normalises 1/σ, so De may differ.</p>
-          <p class="note">Measurement error is added to the L and T measurements separately (Duller 2007), as in Analyst.</p>
-          <p class="note">With Monte Carlo off, De error = half the range from projecting Ln/Tn ± error onto the fitted curve. Incorporate error adds the average deviation (Duller 2007 eq. 7).</p>
-          <div class="row" style="margin:0">
-            <button type="submit" class="btn primary" id="runBtn">Calculate De</button>
-            <button type="button" class="btn" id="optReset">Reset to defaults</button>
-            <progress id="runProg" max="1" value="0" hidden></progress>
-            <span class="note" id="runStatus"></span>
-          </div>
-        </form>
-        <p class="note" id="runHint" style="margin:10px 0 0"></p>
-      </div>
+      <p class="note" id="calcHint">Run the De calculation from 'Analysis settings' at the top. Results appear below.</p>
 
       <div id="distBody" hidden>
         <h2 id="dresult">De distribution</h2>
