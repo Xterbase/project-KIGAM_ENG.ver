@@ -42,17 +42,15 @@ if ($legacy_big) {
 <?php else: ?>
 <div class="layout">
   <nav>
-    <div class="brand">Luminous</div>
-    <div class="file"><?= h($meta['original_name']) ?></div>
-    <!-- Tree menu: the selected tab is wrapped by a white box (pill), a box separate from the content panel. Sub-items expand only under the selected tab. -->
+    <div class="id"><div class="brand">Luminous</div>
+    <div class="file" title="<?= h($meta['original_name']) ?>"><?= h($meta['original_name']) ?></div></div>
+    <!-- Top tabs: one selection box (pill) slides sideways between tabs. Shortcuts open on hover or keyboard focus. -->
     <ul class="tree" id="tree">
       <li class="pill" id="pill" aria-hidden="true"></li>
-      <li data-v="upload"><a class="tab" href="#upload"><span class="dot"></span>Upload<span class="num">01</span></a>
-        <div class="sub"><ul><li><a href="#file">Uploaded file info</a></li><li><a href="#uplist">Recent uploads</a></li></ul></div></li>
-      <li data-v="calc"><a class="tab" href="#calc"><span class="dot"></span>De calculation &amp; distribution<span class="num">02</span></a>
-        <div class="sub"><ul><li><a href="#sigcurve">Curves</a></li><li><a href="#sigrun">Analysis settings</a></li><li><a href="#dplots">Five charts</a></li><li><a href="#dsar">Lx/Tx table · fit</a></li><li><a href="#dmap">Disc map</a></li><li><a href="#dtable">Results per unit</a></li><li><a href="#dqc">QC of selected unit</a></li></ul></div></li>
-      <li data-v="model"><a class="tab" href="#model"><span class="dot"></span>Age model<span class="num">03</span></a>
-        <div class="sub"><ul><li><a href="#modelBox">Recommendation · representative dose</a></li></ul></div></li>
+      <li data-v="upload"><a class="tab" href="#upload"><span class="dot"></span>Upload</a></li>
+      <li data-v="calc"><a class="tab" href="#calc"><span class="dot"></span>De calculation &amp; distribution</a>
+        <div class="sub"><ul><li><a href="#sigcurve">Signal curve</a></li><li><a href="#dresult">SAR analysis</a></li></ul></div></li>
+      <li data-v="model"><a class="tab" href="#model"><span class="dot"></span>Age model</a></li>
     </ul>
   </nav>
 

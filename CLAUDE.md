@@ -209,7 +209,7 @@ R/run.R                          web entry point: JSON in → action → JSON ou
 R/selfcheck.R                    analysis-layer self-check (Rscript), including run.R round trips
 php/bridge.php                   run_r() (Rscript call), sample_dir() (id check), list_samples(), sample_table() (BIN header: sample, user, dates) — shared by web/, outside DocumentRoot
 web/index.php                    upload (BIN/RDA → outputs/samples/{id}/raw/) + inspect + sample list
-web/dashboard.php                one sample's dashboard: tree nav, tabs Upload / De calculation & distribution / Age model (#hash); loads inspect.json, the rest via api.php
+web/dashboard.php                one sample's dashboard: top tab bar (hover shortcuts), tabs Upload / De calculation & distribution / Age model (#hash); loads inspect.json, the rest via api.php
 web/api.php                      fetch → whitelisted action/args → run.R → JSON (sar/age_model results kept)
 web/assets/                      app.js (charts via plot(): zoom guide, magnifier, expand; SAR form), drop.js (upload drop zone, both pages), app.css (Operate-style tokens), vendor/plotly, fonts/ (Pretendard, OFL)
 version1_streamlit/              the ver.1.0 app, moved intact (imports are relative to it)

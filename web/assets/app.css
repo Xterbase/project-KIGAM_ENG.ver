@@ -44,6 +44,7 @@
 
   /* Pale surface and motion inside the dashboard panel (white paper). The spring overshoots slightly, then settles (iOS feel). */
   --mist: #f1f3f2;
+  --topbar-h: 76px;
   --radius-panel: 8px;   /* nearly square, only the corners blunted */
   --spring: cubic-bezier(.34, 1.36, .64, 1);
   --ease: cubic-bezier(.25, .8, .25, 1);
@@ -214,22 +215,21 @@ table.samples td.memo { max-width: 220px; overflow: hidden; text-overflow: ellip
 .page .drop { background: var(--bone-white); }
 
 /* ---------- Dashboard ---------- */
-.layout { display: grid; grid-template-columns: max-content 1fr; gap: 16px; min-height: 100vh; padding: 28px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-height: 100vh; }
 
-/* Left tree menu: separate from the content panel. The selection marker is one translucent glass box (.pill) sliding between tabs;
-   only that box blurs the background behind it (16px) so its text stays readable. */
-nav { position: sticky; top: 28px; align-self: start; padding: 20px 14px 10px; min-width: 0;   /* min-width 0: on narrow screens the horizontal menu must not widen the column */
-  color: #111; }
-nav .brand { font-size: 24px; font-weight: 500; padding-left: 6px; }
-nav .file { font-size: 12px; color: #111; padding-left: 6px; margin-bottom: 40px; overflow-wrap: anywhere; contain: inline-size; }   /* a long file name does not widen the menu column */
-.tree { position: relative; list-style: none; margin: 0; padding: 0; }
-.tree::before { content: ""; position: absolute; left: 20px; top: 30px; bottom: 30px; width: 1px; background: var(--lichen); }   /* trunk │ */
-.pill { position: absolute; left: 0; right: 0; top: 0; height: 60px; list-style: none;
-  background: var(--mat-thin); -webkit-backdrop-filter: blur(16px) saturate(180%); backdrop-filter: blur(16px) saturate(180%);
-  border-radius: var(--radius-panel); box-shadow: var(--glass-edge), 0 2px 10px rgba(0,0,0,.08); transition: transform .5s var(--spring), height .45s var(--ease); }
-.tree > li[data-v] { position: relative; z-index: 1; margin-bottom: 10px; }
-.tab { display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 22px 0 10px; font-size: 16px; font-weight: 400;
-  color: #111; transition: color .25s; }
+/* Top tab bar: one row pinned to the top of the screen. Tabs centred, name on the left. One glass box (.pill) slides sideways to mark the selection. */
+nav { position: sticky; top: 0; z-index: 20; height: var(--topbar-h); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 28px; color: #111; }
+nav::before { content: ""; position: absolute; inset: 0; z-index: -1; background: rgba(244,244,244,.96);
+  -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%); box-shadow: 0 1px 0 rgba(255,255,255,.6); }
+nav .id { min-width: 0; }
+nav .brand { font-size: 24px; font-weight: 500; line-height: 1.2; }
+nav .file { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree { position: relative; grid-column: 2; display: flex; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.pill { position: absolute; left: 0; top: 0; height: 52px; width: 0; list-style: none;
+  background: var(--bone-white); border-radius: var(--radius-panel); box-shadow: 0 2px 10px rgba(0,0,0,.08); transition: transform .5s var(--spring), width .45s var(--ease), opacity .25s; }
+.tree > li[data-v] { position: relative; }
+.tab { display: flex; align-items: center; gap: 14px; height: 52px; padding: 0 20px 0 10px; font-size: 16px; font-weight: 400; white-space: nowrap;
+  color: #111; transition: color .25s; position: relative; z-index: 2; }
 .tab:hover { color: var(--forest-ink); text-decoration: none; }
 /* Tab icons: a thin glass circle (blurs what is behind) with only the symbol in colour */
 .tab .dot { width: 21px; height: 21px; border-radius: 50%; background: var(--mat-thin); -webkit-backdrop-filter: blur(10px) saturate(180%); backdrop-filter: blur(10px) saturate(180%);
@@ -242,26 +242,29 @@ li.on .dot { transform: scale(1.1); }
 li.on .dot::after { content: ""; width: 11px; height: 11px; background: var(--blue);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6h7M6 2.5 9.5 6 6 9.5' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
           mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6h7M6 2.5 9.5 6 6 9.5' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
-/* Sub-items (├──): expanded only under the selected tab (height eases from grid 0fr → 1fr) */
-.sub { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .45s var(--ease); }
-li.on .sub { grid-template-rows: 1fr; }
-.sub > ul { overflow: hidden; list-style: none; margin: 0; padding: 0 0 0 46px; }
-.sub a { position: relative; display: block; padding: 7px 0; font-size: 14px; font-weight: 400; color: #111;
-  opacity: 0; visibility: hidden; transform: translateX(-6px); transition: opacity .3s, visibility .3s, transform .4s var(--spring), color .2s; }
-li.on .sub a { opacity: 1; visibility: visible; transform: none; }   /* collapsed links are hidden with visibility too, so Tab does not reach them */
-li.on .sub li:nth-child(2) a { transition-delay: .05s; }
-li.on .sub li:nth-child(3) a { transition-delay: .1s; }
-li.on .sub li:nth-child(4) a { transition-delay: .15s; }
-.sub a:hover, .sub a.cur { color: var(--forest-ink); text-decoration: none; }
-.sub a::before { content: ""; position: absolute; left: -26px; top: 50%; width: 16px; height: 1px; background: var(--lichen); }
-.sub ul li:last-child { padding-bottom: 14px; }
+/* Shortcuts: hovering a tab spreads a blur down from the tab, showing only the text. No box, border or shadow; a mask fades the edges so there is no outline.
+   The blur sheet (z 1) sits below every tab label (z 2), so labels are never blurred. */
+.tree .sub { position: absolute; top: 100%; left: 0; right: 0; z-index: 1; opacity: 0; visibility: hidden; transition: opacity .25s, visibility .25s; }
+.tree li:hover > .sub, .tree li:has(:focus-visible) > .sub { opacity: 1; visibility: visible; }
+.tree .sub::before { content: ""; position: absolute; z-index: -1; pointer-events: none; top: -64px; left: -72px; right: -72px; bottom: -44px;
+  background: rgba(244,244,244,.82); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 30%, #000 70%, transparent), linear-gradient(to bottom, transparent, #000 14%, #000 68%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to right, transparent, #000 30%, #000 70%, transparent), linear-gradient(to bottom, transparent, #000 14%, #000 68%, transparent);
+  mask-composite: intersect; }
+.tree .sub > ul { list-style: none; margin: 0; padding: 2px 0 8px; }
+.tree .sub a { display: block; padding: 9px 20px 9px 45px; font-size: 14px; font-weight: 400; color: #111; }   /* 45px: left-aligned with the tab label */
+.tree .sub a:hover, .tree .sub a.cur { font-weight: 500; text-decoration: none; }
+/* While open, hide the selection box (white surface) so tab and list read as one piece */
+.tree:has(> li.on:hover > .sub) > .pill, .tree:has(> li.on > .sub :focus-visible) > .pill { opacity: 0; }
+[id] { scroll-margin-top: calc(var(--topbar-h) + 12px); }
 
 /* Right content panel: the same white paper as the selection box. Cards and tables inside are set apart by a pale surface. */
 /* Content panel = window (glass): the background shows through, with its range muted to keep content contrast. Boxes inside (except charts) = regular, each blurred.
    The panel's glass surface lives in ::before. A backdrop-filter on the panel itself would make it a backdrop root,
    so the inner boxes' blur would see only the panel surface, not the contour background. */
 .panel { position: relative; z-index: 0; box-shadow: var(--glass-edge), 0 8px 30px rgba(0,0,0,.08); border-radius: var(--radius-panel);
-  padding: 30px 32px 40px; min-width: 0; }
+  padding: 30px 32px 40px; min-width: 0; margin: 46px 28px 28px; }
 .panel::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
   background: var(--mat-window); -webkit-backdrop-filter: blur(40px) saturate(160%); backdrop-filter: blur(40px) saturate(160%); }
 .panel .card, .panel .tablewrap, .panel .howto, .panel .drop {
@@ -378,17 +381,11 @@ button.btn.hit { animation: hit .35s ease-out; }
 }
 @media (max-width: 820px) {
   #facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .layout { grid-template-columns: 1fr; gap: 12px; padding: 12px; }
-  nav { position: relative; padding: 12px; }
-  nav .file { margin-bottom: 12px; }
-  .pill, .sub { display: none; }
-  .tree { display: flex; gap: 4px; overflow-x: auto; }
-  .tree::before { display: none; }
-  .tree > li[data-v] { margin: 0; }
-  .tab { height: 48px; padding: 0 14px; white-space: nowrap; }
-  .tab .num { display: none; }
-  li.on > .tab { background: var(--bone-white); border-radius: var(--radius-panel); }
-  .panel { padding: 24px 18px; }
+  nav { height: auto; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 12px; }
+  .tree { grid-column: 1; overflow-x: auto; }
+  .tree .sub { display: none; }
+  .tab { padding: 0 12px 0 10px; }
+  .panel { margin: 12px; padding: 24px 18px; }
 }
 
 /* Disc map: holes are circles. Holes absent from the file are thin glass circles; pass/fail are glass tinted with the verdict colour (same material as the tab icons). */
