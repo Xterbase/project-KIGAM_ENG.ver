@@ -269,8 +269,8 @@ const FIELDS = new Set(arr(I.record_fields ?? Object.keys(I.records[0])));
 let run = null;
 let sel = 0, selToken = 0;
 
-// ---- Tabs: driven by the address #name (back button and shared links work). Sub-items (#file, #sigrun …) open their tab, then scroll there.
-const TABS = ['upload', 'calc', 'model'], OLD = { file: 'upload', dist: 'calc', signal: 'calc', dash: 'calc' };   // old addresses are still accepted
+// ---- Tabs: driven by the address #name (back button and shared links work). Sub-items (#file, #sigcurve …) open their tab, then scroll there.
+const TABS = ['upload', 'calc', 'model'], OLD = { file: 'upload', dist: 'calc', signal: 'calc', dash: 'calc', sigrun: 'calc' };   // old addresses are still accepted
 const tabItems = [...document.querySelectorAll('#tree > li[data-v]')];
 let tab = null;
 function go(id) {
@@ -283,11 +283,11 @@ function go(id) {
   if (v !== tab) {
     tab = v;
     requestAnimationFrame(() => document.querySelectorAll('#' + v + ' .plot').forEach(p => { if (window.Plotly && p.data) Plotly.Plots.resize(p); }));
-    if (v === 'calc' && run) drawRadial(U()[sel]);   // the radial plot must recompute its arcs for the area size
+    if (v === 'calc' && run) select(sel);   // a run started on another tab drew these while hidden (width 0), so redraw at the visible size
   }
   placePill();
-  // 'SAR analysis' (#dresult) is hidden until De is calculated, so go to the Calculate De button instead.
-  if (target) (target.offsetParent ? target : $('runBtn')).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // 'SAR analysis' (#dresult) is hidden until De is calculated, so open the settings card, which holds the Calculate De button.
+  if (target) { if (target.offsetParent) target.scrollIntoView({ behavior: 'smooth', block: 'start' }); else setDock(true); }
 }
 // Selection box: match the position and width of the selected tab
 function placePill() {
@@ -297,6 +297,11 @@ function placePill() {
   $('pill').style.width = li.offsetWidth + 'px';
 }
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
+
+// ---- Analysis settings card (pinned): opened and closed by the button or Esc. Small text on the button = run progress or 'changed' (visible on any tab)
+function setDock(open) { $('dock').classList.toggle('open', open); $('dockBtn').setAttribute('aria-expanded', open); }
+$('dockBtn').onclick = () => setDock(!$('dock').classList.contains('open'));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('dock').classList.contains('open')) { setDock(false); $('dockBtn').focus(); } });
 
 // ---- Analysis conditions at the top (always shows the conditions a result came from)
 function renderContext() {
@@ -416,6 +421,7 @@ function markStale() {
   const rangeStale = !!run && (rangeVal('sig') !== run.sig || rangeVal('bg') !== run.bg);
   const optStale = !!run && JSON.stringify(readOpts()) !== JSON.stringify(run.opt);
   $('staleNote').hidden = !(rangeStale || optStale);
+  if (!$('runBtn').disabled) $('dockNote').textContent = rangeStale || optStale ? 'Changed · recalculate' : '';
   if (rangeStale) $('staleNote').textContent = `Integrals changed · results below use the previous integrals (signal ${run.sig}, background ${run.bg}) · press Calculate De again to update`;
   else if (optStale) $('staleNote').textContent = 'SAR settings (fit, criteria, error) changed · results below use the previous settings · press Calculate De again to update';
 }
@@ -480,7 +486,7 @@ selPos.onchange = fillGrains; selGrain.onchange = fillRecs; selRec.onchange = sh
 
 // ---- 02 Analysis settings: integrals → SAR (De calculation) → age model
 $('modeVal').textContent = MODE_LABEL[MODE] + ' · detected from the file';
-$('runHint').textContent = `Channels 1–${NCH}. Enter only the start and end channel numbers (e.g. 6 : 10). Typed values show as coloured bands on the curve above. `
+$('runHint').textContent = `Channels 1–${NCH}. Enter only the start and end channel numbers (e.g. 6 : 10). Typed values show as coloured bands on the signal curve. `
   + (SG ? 'One De per grain.' : 'One De per disc.');
 
 // Age model: uses only De whose final verdict is Accept. Per-unit automatic and final verdicts are sent too and kept in the result file (age_model.json).
@@ -518,6 +524,7 @@ $('runForm').onsubmit = async e => {
     $('runStatus').textContent = prog.total ? `Calculating De · ${prog.done.toLocaleString()} / ${prog.total.toLocaleString()} units · ${secs} s`
       : `Calculating De · ${secs} s`;
     $('runProg').value = prog.total ? prog.done / prog.total : 0;
+    $('dockNote').textContent = prog.total ? `Calculating ${Math.floor(100 * prog.done / prog.total)}%` : 'Calculating';
   }, 500);
   $('runProg').hidden = false;
   try {
@@ -529,10 +536,12 @@ $('runForm').onsubmit = async e => {
     run.secs = ((Date.now() - t0) / 1000).toFixed(1);
     $('runStatus').textContent = `Done · ${s.result.n_success}/${s.result.n_requested} analysed, ${dec.filter(Boolean).length} passed QC · ${run.secs} s`;
     renderRun();
-    $('dresult').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setDock(false);
+    // A run started on the age-model tab stays there so the new model result is seen at once; otherwise go to the De distribution.
+    if (tab !== 'model') { history.pushState(null, '', '#dresult'); go('dresult'); }
   } catch (err) {
     $('runStatus').textContent = 'De calculation failed: ' + err.message;
-  } finally { clearInterval(tick); $('runBtn').disabled = false; $('runProg').hidden = true; }
+  } finally { clearInterval(tick); $('runBtn').disabled = false; $('runProg').hidden = true; markStale(); }
 };
 
 // The full SAR runs in the background on the server (api.php sar_start). Every 2 s sar_status gives progress (prog.done/total); when done, the run.R output is returned.
@@ -557,7 +566,7 @@ const AUTO = u => u.rc_status === 'OK' && u.de != null;   // automatic verdict: 
 
 function renderRun() {
   renderContext(); markStale();
-  $('distBody').hidden = false;
+  $('distBody').hidden = false; $('calcHint').hidden = true;
   go(tab);   // refresh the done marks in the tab list
   const md = $('mapDisc'); md.replaceChildren();
   if (run.mode === 'single_grain') [...new Set(U().map(u => u.position))].forEach(p => md.append(new Option('Disc ' + p, p)));
@@ -818,7 +827,7 @@ $('onlyPass').onchange = renderTable;
 $('prevBtn').onclick = () => select(sel - 1);
 $('nextBtn').onclick = () => select(sel + 1);
 document.addEventListener('keydown', e => {
-  if (!run || tab !== 'calc' || e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT/.test(document.activeElement.tagName)) return;
+  if (!run || tab !== 'calc' || $('dock').classList.contains('open') || e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT/.test(document.activeElement.tagName)) return;
   if (e.key === 'ArrowLeft') select(sel - 1); else if (e.key === 'ArrowRight') select(sel + 1);
   else if (e.key === 'a' || e.key === 'A') decide(true); else if (e.key === 'r' || e.key === 'R') decide(false);
 });

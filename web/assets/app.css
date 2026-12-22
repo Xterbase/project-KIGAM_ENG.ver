@@ -257,7 +257,7 @@ li.on .dot::after { content: ""; width: 11px; height: 11px; background: var(--bl
 .tree .sub a:hover, .tree .sub a.cur { font-weight: 500; text-decoration: none; }
 /* While open, hide the selection box (white surface) so tab and list read as one piece */
 .tree:has(> li.on:hover > .sub) > .pill, .tree:has(> li.on > .sub :focus-visible) > .pill { opacity: 0; }
-[id] { scroll-margin-top: calc(var(--topbar-h) + 12px); }
+[id] { scroll-margin-top: calc(var(--topbar-h) + 50px); }
 
 /* Right content panel: the same white paper as the selection box. Cards and tables inside are set apart by a pale surface. */
 /* Content panel = window (glass): the background shows through, with its range muted to keep content contrast. Boxes inside (except charts) = regular, each blurred.
@@ -354,13 +354,35 @@ button.btn#accBtn:active, button.btn#rejBtn:active { box-shadow: 0 0 0 2px #000;
 button.btn.hit { animation: hit .35s ease-out; }
 @keyframes hit { from, 60% { box-shadow: 0 0 0 2px #000; } to { box-shadow: 0 0 0 2px transparent; } }
 
+/* Analysis settings card (pinned): lives inside the tab bar (nav), so it stays right below it whatever the bar's height. Under the shortcut list (.sub, z 1).
+   It opens by grid 0fr → 1fr, so the button only moves down by the card's height, never sideways. */
+.dock { position: absolute; z-index: 0; top: 100%; left: 28px; right: 28px; pointer-events: none;
+  filter: drop-shadow(0 6px 12px rgba(0,0,0,.16)); }
+.dockbody { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .45s var(--ease), visibility .45s; }
+.dock.open .dockbody { grid-template-rows: 1fr; visibility: visible; }   /* visibility also takes the closed form out of Tab order */
+.dockclip { min-height: 0; overflow: hidden; }
+.sheet { margin-top: 12px; padding: 22px 24px 20px; background: var(--bone-white); border-radius: 12px; pointer-events: auto;
+  max-height: calc(100vh - var(--topbar-h) - 74px); overflow-y: auto; }   /* 74px: top gap 12 + button 38 + bottom space 24 */
+.sheet .notes { columns: 2; column-gap: 24px; margin-bottom: 12px; }
+.sheet .notes p { margin: 0 0 4px; break-inside: avoid; word-break: keep-all; }
+.sheet legend { background: var(--bone-white); }
+/* Button: left edge = the u of the Luminous logo. It narrows with the window so it never meets the shortcut list (screen centre). */
+.handle { display: flex; align-items: center; justify-content: center; gap: 10px; width: min(373px, 50vw - 215px); height: 38px; margin-left: 13px; padding: 0 12px;
+  font-size: 14px; white-space: nowrap; background: var(--bone-white); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none;
+  border-radius: 0 0 12px 12px; pointer-events: auto; }
+.handle:hover { background: var(--bone-white); }
+.handle .note { overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+.handle .note:empty { display: none; }
+.handle svg { flex: none; width: 12px; height: 12px; fill: none; stroke: var(--blue); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .35s var(--ease); }
+.dock.open .handle svg { transform: rotate(180deg); }
+
 /* SAR settings (Analyst's right-hand panel): three groups side by side */
 .sarset { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 4px 0 12px; }
 .sarset fieldset { margin: 0; padding: 12px 14px 14px; border: 0; border-radius: var(--radius-card); box-shadow: var(--hairline);
   display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
 .sarset legend { padding: 0 4px; font-size: 12px; font-weight: 500; color: var(--slate-smoke); }
 .sarset label { font-size: 13px; flex-wrap: wrap; }
-.sarset label.sub { margin-left: 24px; }
+.sarset label.indent { margin-left: 24px; }
 .sarset select { max-width: 100%; }
 .sarset .unit { display: inline-flex; align-items: center; gap: 4px; }
 .sarset .unit input { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -381,11 +403,16 @@ button.btn.hit { animation: hit .35s ease-out; }
 }
 @media (max-width: 820px) {
   #facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :root { --topbar-h: 127px; }   /* name row + tab row */
   nav { height: auto; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 12px; }
   .tree { grid-column: 1; overflow-x: auto; }
   .tree .sub { display: none; }
+  .dock { left: 12px; right: 12px; }
+  .handle { width: min(373px, 100% - 26px); }
+  .sheet { max-height: 60vh; }
+  .sheet .notes { columns: 1; }
   .tab { padding: 0 12px 0 10px; }
-  .panel { margin: 12px; padding: 24px 18px; }
+  .panel { margin: 50px 12px 12px; padding: 24px 18px; }
 }
 
 /* Disc map: holes are circles. Holes absent from the file are thin glass circles; pass/fail are glass tinted with the verdict colour (same material as the tab icons). */
